@@ -17,6 +17,24 @@ cargo nextest run --workspace --no-fail-fast
 cargo run --locked -p litho-cli -- --help
 ```
 
+### Check the reference repositories
+
+The Rust workspace builds [crates/litho-book](crates/litho-book). The top-level
+`litho-book` and `deepwiki-rs` directories are separate reference repositories.
+Git reads their clone URLs from [.gitmodules](.gitmodules).
+
+To test a fresh checkout with Git and network access, run
+
+```sh
+git submodule update --init --checkout -- deepwiki-rs litho-book
+git submodule status -- deepwiki-rs litho-book
+```
+
+Expect two lines, each beginning with a space and the recorded commit.
+A missing mapping stops the command. A leading `-` means Git has not initialized
+that checkout, `+` means its commit differs, and `U` means a merge conflict.
+In an existing checkout, inspect status and preserve local work before updating.
+
 ## Binaries
 
 | Binary | Crate | Purpose |

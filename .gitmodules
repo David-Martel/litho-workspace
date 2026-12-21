@@ -1,0 +1,6 @@
+[submodule "deepwiki-rs"]
+	path = deepwiki-rs
+	url = https://github.com/David-Martel/deepwiki-rs.git
+[submodule "litho-book"]
+	path = litho-book
+	url = https://github.com/David-Martel/litho-book.git
