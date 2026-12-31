@@ -46,7 +46,8 @@ foreach ($binary in $BinaryPaths) {
   }
 }
 
-$unique = $seen.Values | Sort-Object -Unique
+# @(): one unique token would otherwise be a plain string, which has no Count in strict mode.
+$unique = @($seen.Values | Sort-Object -Unique)
 if ($unique.Count -ne 1) {
   throw "Build tokens are out of sync across binaries: $($unique -join ', ')"
 }
