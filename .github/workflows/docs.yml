@@ -13,6 +13,8 @@ on:
     branches: [main]
 
 env:
+  # Replaces the native-CPU rustflags in .cargo/config.toml: the cache moves between runner CPUs.
+  RUSTFLAGS: "-C target-cpu=x86-64"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -20,9 +22,11 @@ jobs:
     name: Generate Documentation
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # Full history needed for incremental mode
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Initialize build stamp/token
         shell: pwsh
@@ -35,7 +39,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -80,7 +84,7 @@ jobs:
 
       - name: Upload documentation artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: litho-docs
           path: litho-docs/

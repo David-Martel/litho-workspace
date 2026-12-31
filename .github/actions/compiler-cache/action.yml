@@ -1,0 +1,41 @@
+# Chooses the compiler cache for the job, after checkout and toolchain setup.
+# .cargo/config.toml names sccache as the rustc wrapper. A GitHub-hosted runner
+# has no sccache and cannot reach the fleet's LAN cache, so the wrapper is turned
+# off there. A self-hosted runner keeps sccache with the settings from its own
+# environment; no endpoint or credential belongs in this repository.
+name: Select compiler cache
+description: Build without sccache on hosted runners; use the runner's sccache elsewhere.
+runs:
+  using: composite
+  steps:
+    - name: Select compiler cache
+      shell: pwsh
+      run: |
+        if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+          # An empty wrapper variable is cargo's documented off switch.
+          "RUSTC_WRAPPER=" >> $env:GITHUB_ENV
+          "CARGO_BUILD_RUSTC_WRAPPER=" >> $env:GITHUB_ENV
+          # .cargo/config.toml caps jobs at 2 for workstation memory.
+          "CARGO_BUILD_JOBS=$([Environment]::ProcessorCount)" >> $env:GITHUB_ENV
+          Write-Host "Compiler cache: none (hosted runner)"
+          return
+        }
+
+        if (Get-Module -ListAvailable CargoTools) {
+          # CargoTools probes the shared store and writes the sccache config,
+          # falling back to the local disk cache when the store does not answer.
+          Import-Module CargoTools
+          Initialize-CargoEnv
+          Start-SccacheServer | Out-Null
+          # Only these names are passed on: none of them holds a credential.
+          foreach ($name in 'SCCACHE_CONF', 'SCCACHE_DIR', 'SCCACHE_SERVER_PORT', 'SCCACHE_BASEDIRS',
+              'SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS', 'SCCACHE_IGNORE_SERVER_IO_ERROR') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { "$name=$value" >> $env:GITHUB_ENV }
+          }
+        }
+        if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+          throw "A self-hosted runner needs sccache on PATH; .cargo/config.toml names it as the rustc wrapper."
+        }
+        "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
+        Write-Host "Compiler cache: sccache, settings from the runner environment"

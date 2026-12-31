@@ -103,7 +103,7 @@ codegen-units strategy, CargoTools module, and OOM troubleshooting.
 
 | Setting | Value | Location |
 |---------|-------|----------|
-| sccache | Project-local `.cache/sccache/`, port 5100 | `.cargo/config.toml` |
+| sccache | Default: project-local `.cache/sccache/`, port 5100; an `SCCACHE_*` variable already set wins | `.cargo/config.toml` |
 | Linker | MSVC link.exe (not lld-link) | `.cargo/config.toml` |
 | codegen-units | 512 (dev/test), 16 (release) | `.cargo/config.toml` |
 | Debug info (deps) | line-tables-only | `.cargo/config.toml` |
@@ -218,7 +218,7 @@ Lefthook hooks:
 ## Gotchas
 
 - `external/codex-rs/` is NOT a git submodule — tracked as regular files with local mods
-- sccache uses **port 5100** (project-local, isolated from global port 4400)
+- sccache defaults to **port 5100** and a project-local cache; `SCCACHE_*` variables in the environment (CargoTools network cache) take precedence. Hosted CI builds without sccache
 - If sccache fails, bypass with `RUSTC_WRAPPER=""` (loses cache)
 - Tree-sitter C compilation requires MSVC clang-cl on Windows
 - rig-core was removed in Session 49 — all LLM calls go through direct reqwest HTTP

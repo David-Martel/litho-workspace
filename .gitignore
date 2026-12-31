@@ -57,3 +57,6 @@ package-lock.json
 
 # Third-party build artifacts
 /third_party/
+
+# Agent worktrees
+/worktrees/

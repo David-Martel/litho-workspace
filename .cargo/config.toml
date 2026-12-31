@@ -4,7 +4,9 @@
 #   - sparse registry, net retry, global aliases
 #
 # This file provides workspace-specific overrides:
-#   - Project-local sccache cache (.cache/sccache/) — isolated from global
+#   - sccache defaults: a project-local cache (.cache/sccache/, port 5100). Variables
+#     already set in the environment win, e.g. the CargoTools network cache
+#   - Without sccache (hosted CI, Dependabot) set RUSTC_WRAPPER to an empty string
 #   - MSVC link.exe (not lld-link) — lower memory for large binaries
 #   - High codegen-units — many small compilation units reduce per-unit RSS
 #   - Low job count — caps peak memory from parallel rustc instances
@@ -16,19 +18,18 @@ jobs = 2  # Cap parallel compile jobs to reduce peak memory
 [env]
 # Vendored snapshot sources are compiled relative to this outer workspace.
 INSTA_WORKSPACE_ROOT = { value = ".", relative = true }
-# Project-local sccache on port 5100 — isolated from global (port 4400)
-# Uses force=true on all keys to override global string-format env vars
-SCCACHE_DIR = { value = "C:/codedev/litho-workspace/.cache/sccache", force = true }
-SCCACHE_SERVER_PORT = { value = "5100", force = true }
-SCCACHE_CACHE_SIZE = { value = "5G", force = true }
-SCCACHE_IDLE_TIMEOUT = { value = "300", force = true }
-SCCACHE_STARTUP_TIMEOUT = { value = "30", force = true }
-SCCACHE_REQUEST_TIMEOUT = { value = "120", force = true }
-SCCACHE_CACHE_COMPRESSION = { value = "zstd", force = true }
-SCCACHE_DIRECT = { value = "true", force = true }
-SCCACHE_LOG = { value = "warn", force = true }
-SCCACHE_NO_DAEMON = { value = "0", force = true }
-SCCACHE_MAX_CONNECTIONS = { value = "4", force = true }
+# Defaults only: an SCCACHE_* variable already in the environment takes precedence.
+SCCACHE_DIR = { value = ".cache/sccache", relative = true, force = false }
+SCCACHE_SERVER_PORT = { value = "5100", force = false }
+SCCACHE_CACHE_SIZE = { value = "5G", force = false }
+SCCACHE_IDLE_TIMEOUT = { value = "300", force = false }
+SCCACHE_STARTUP_TIMEOUT = { value = "30", force = false }
+SCCACHE_REQUEST_TIMEOUT = { value = "120", force = false }
+SCCACHE_CACHE_COMPRESSION = { value = "zstd", force = false }
+SCCACHE_DIRECT = { value = "true", force = false }
+SCCACHE_LOG = { value = "warn", force = false }
+SCCACHE_NO_DAEMON = { value = "0", force = false }
+SCCACHE_MAX_CONNECTIONS = { value = "4", force = false }
 CARGO_INCREMENTAL = { value = "0", force = true }
 RUST_MIN_STACK = { value = "8388608", force = true }
 

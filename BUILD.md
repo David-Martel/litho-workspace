@@ -102,29 +102,45 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Compilation Cache (sccache)
 
-This workspace uses a **project-local sccache** isolated from the global cache.
+`.cargo/config.toml` names `sccache` as the rustc wrapper and gives it defaults
+for a machine that sets nothing: a project-local cache.
 
-| Setting | Value |
-|---------|-------|
+| Setting | Default |
+|---------|---------|
 | Cache directory | `.cache/sccache/` (gitignored) |
-| Server port | 5100 (avoids conflict with global port 4400) |
+| Server port | 5100 |
 | Max cache size | 5 GiB |
 | Compression | zstd |
 | Incremental compilation | Disabled (required for sccache) |
 
-Configuration lives in `.cargo/config.toml` under `[env]`. All sccache env
-vars use `{ value = "...", force = true }` table format to override the global
-cargo config at `$CARGO_HOME/config.toml`.
+The `SCCACHE_*` entries are not forced: a variable already set in the
+environment wins. A machine set up with CargoTools therefore builds with its own
+server and the shared network cache; see the CargoTools document
+`docs/remote-sccache.md` for that setup. No cache endpoint or credential is
+stored in this repository.
+
+### Where there is no sccache
+
+Set `RUSTC_WRAPPER` to an empty string. The workflows do this on GitHub-hosted
+runners through [`.github/actions/compiler-cache`](.github/actions/compiler-cache/action.yml).
+On a self-hosted runner the same step keeps sccache, takes its settings from the
+runner's environment (through CargoTools when it is installed) and fails if
+`sccache` is missing. No self-hosted runner is attached to this public
+repository.
+
+Dependabot cannot set the variable, so its cargo update jobs fail while the
+config names the wrapper.
 
 ### How it works
 
 1. Cargo invokes `sccache` as `rustc-wrapper` for every compilation unit
-2. sccache hashes the inputs (source, flags, deps) and checks the local cache
-3. On cache hit: returns cached `.rlib`/`.rmeta` instantly (~0.003s)
-4. On cache miss: compiles normally, stores result for next time
-5. Second builds are typically 50-80% faster
+2. sccache hashes the inputs (source, flags, deps) and checks the cache
+3. On a hit it returns the cached `.rlib`/`.rmeta`
+4. On a miss it compiles and stores the result
 
 ### Cache management
+
+With the project-local defaults:
 
 ```bash
 # View cache stats (must specify port)
@@ -140,13 +156,6 @@ SCCACHE_SERVER_PORT=5100 sccache --stop-server
 # Bypass sccache entirely (for debugging)
 RUSTC_WRAPPER="" cargo build
 ```
-
-### Why project-local?
-
-The global sccache at `T:\RustCache\sccache` (port 4400) is shared across all
-Rust projects. Heavy concurrent builds can cause server crashes or corrupted
-cache entries. This project runs its own sccache instance on port 5100 with a
-separate 5 GiB cache directory, preventing cross-project interference.
 
 ## Codegen Units and Memory Optimization
 

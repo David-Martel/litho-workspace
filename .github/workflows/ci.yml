@@ -2,10 +2,8 @@
 #
 # Build matrix: windows-latest for the main Litho pipeline, plus
 # an opt-in ubuntu-latest Postgres integration lane.
-# tree-sitter grammars compile C code via the `cc` crate. The repo's
-# .cargo/config.toml sets CC/CXX for the MSVC target to clang-cl.exe
-# so Cargo avoids MinGW/shim collisions while still emitting MSVC-compatible
-# objects and link behavior.
+# Each job first selects its compiler cache: hosted runners build without
+# sccache, self-hosted ones use the sccache settings of their own environment.
 
 name: CI
 
@@ -64,7 +62,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Initialize build stamp/token
         shell: pwsh
@@ -89,7 +89,7 @@ jobs:
       # The cache key is keyed on the OS and the workspace Cargo.lock so that
       # adding or updating a dependency invalidates the cache correctly.
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -102,17 +102,22 @@ jobs:
       # Keep CI focused on Litho crates so external codex crates (for example
       # codex-tui) do not block default Litho build/test loops.
       - name: Build Litho crates (debug)
-        run: cargo build -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-storage -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp
+        run: cargo build --locked -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-storage -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp
 
+      # The script's defaults are release paths; this job built the debug profile.
       - name: Verify build token across binaries
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/verify-build-tokens.ps1
+        run: |
+          $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+          $binaries = 'litho', 'litho-generator', 'litho-book', 'litho-qmd-cli', 'litho-qmd-mcp' |
+            ForEach-Object { Join-Path $target "debug/$_.exe" }
+          ./scripts/verify-build-tokens.ps1 -BinaryPaths $binaries
 
       - name: Run Litho crate tests with nextest (unit + integration except Postgres storage lane)
-        run: cargo nextest run --profile ci --no-fail-fast -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp
+        run: cargo nextest run --locked --profile ci --no-fail-fast -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp
 
       - name: Run qmd-storage unit tests only with nextest
-        run: cargo nextest run --profile ci --no-fail-fast -p litho-qmd-storage --lib
+        run: cargo nextest run --locked --profile ci --no-fail-fast -p litho-qmd-storage --lib
 
       - name: Run benchmark framework smoke test (dry-run optimize path)
         run: pwsh -NoProfile -File scripts/benchmark-ollama-optimize.ps1 -ProjectPath . -OutputDir ./.litho/benchmark-ci-smoke -Models "qwen2.5-coder:3b,gemma3:12b" -ContextWindows "32768,131072" -NumPredict "512,1024" -RunsPerCandidate 1 -WarmupRuns 0 -MaxCandidates 6 -RunTimeoutSeconds 60 -DryRun
@@ -122,7 +127,7 @@ jobs:
       # but -D warnings is also passed on the command line for explicitness and
       # to ensure it applies even if the env var is overridden by a sub-crate.
       - name: Clippy (Litho crates, deny warnings)
-        run: cargo clippy -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-storage -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp -- -D warnings
+        run: cargo clippy --locked -p litho-core -p litho-extract -p litho-codex -p litho-generator -p litho-cli -p litho-book -p litho-qmd-core -p litho-qmd-storage -p litho-qmd-llm -p litho-qmd-cli -p litho-qmd-mcp -- -D warnings
 
   # ---------------------------------------------------------------------------
   # qmd-quality: focused quality gate for Rust-native qmd integration.
@@ -135,7 +140,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Initialize build stamp/token
         shell: pwsh
@@ -153,7 +160,7 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -173,7 +180,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/qmd-quality.ps1 -SkipIntegration -BenchNoPlot
 
       - name: Upload QMD quality artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qmd-quality-artifacts
           path: |
@@ -208,7 +215,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -231,7 +240,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Initialize build stamp/token
         shell: pwsh
@@ -258,7 +269,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/benchmark-ollama-optimize.ps1 -ProjectPath . -OutputDir ./.litho/benchmark-live-ci -Models "${{ inputs.benchmark_models }}" -ContextWindows "${{ inputs.benchmark_context_windows }}" -NumPredict "${{ inputs.benchmark_num_predict }}" -RunsPerCandidate 1 -WarmupRuns 1 -MaxCandidates 6 -RunTimeoutSeconds 180 -GateMinSuccessRate 1.0 -GateMinQuality 0.55 -GateMaxP95Seconds 120 -KeepCache -RetainArtifacts
 
       - name: Upload live benchmark artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-live-artifacts
           path: |
@@ -282,7 +293,9 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Initialize build stamp/token
         shell: pwsh
@@ -295,7 +308,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -314,7 +327,7 @@ jobs:
       # softprops/action-gh-release creates (or updates) the GitHub Release for
       # the current tag and attaches the specified files as release assets.
       - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: target/release/litho.exe
           # Generate a minimal release body from the tag annotation if present.
