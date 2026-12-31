@@ -347,11 +347,7 @@ impl StructureExtractor {
         }
 
         // Check binary files
-        if is_binary_file_path(path) {
-            return true;
-        }
-
-        false
+        is_binary_file_path(path)
     }
 
     fn calculate_importance_scores(

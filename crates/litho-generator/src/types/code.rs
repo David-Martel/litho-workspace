@@ -412,10 +412,7 @@ pub enum CodePurpose {
     #[serde(alias = "Context component")]
     Context,
     /// command-line interface (CLI) commands or message/request handlers
-    #[serde(
-        alias = "command-line interface (CLI) commands or message/request handlers",
-        alias = "command-line interface (CLI) commands or message/request handlers"
-    )]
+    #[serde(alias = "command-line interface (CLI) commands or message/request handlers")]
     Command,
     /// Other uncategorized or unknown
     #[serde(
