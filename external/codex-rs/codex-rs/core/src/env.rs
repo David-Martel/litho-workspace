@@ -26,6 +26,13 @@ pub fn is_wsl() -> bool {
 ///
 /// This is intentionally conservative and is used by frontends to avoid flows that would try to
 /// open a browser (e.g. device-code auth fallback).
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        clippy::needless_bool,
+        reason = "the Linux-only check sits between the two returns"
+    )
+)]
 pub fn is_headless_environment() -> bool {
     if env_var_set("CI")
         || env_var_set("SSH_CONNECTION")
