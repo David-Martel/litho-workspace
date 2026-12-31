@@ -14,8 +14,8 @@ function Resolve-RealCargoExe {
     }
   }
 
-  $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
-  if ($cargo) { return $cargo }
+  $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
+  if ($cargo) { return $cargo.Source }
   return "cargo"
 }
 
