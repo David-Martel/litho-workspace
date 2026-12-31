@@ -49,6 +49,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The qmd scripts run the toolchain's cargo directly, without rustup's proxy. Some registry
+  # crates (quote, proc-macro2) ship a rust-toolchain.toml asking for rust-src, so each parallel
+  # rustc would then try to install it at once.
+  RUSTUP_TOOLCHAIN: stable
   # Deny warnings in CI to keep clippy output clean.
   RUSTFLAGS: "-D warnings"
 
