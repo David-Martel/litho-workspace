@@ -28,6 +28,14 @@ impl ThreadId {
     }
 }
 
+impl std::str::FromStr for ThreadId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::from_string(value)
+    }
+}
+
 impl TryFrom<&str> for ThreadId {
     type Error = uuid::Error;
 

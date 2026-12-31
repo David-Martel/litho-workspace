@@ -538,12 +538,19 @@ mod tests {
         );
     }
 
-    fn run_git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .args(args)
+    /// Git for a throwaway repository, without the developer's global or system
+    /// configuration: their hooks and commit signing must not run inside a test.
+    fn isolated_git(dir: &Path, args: &[&str]) -> Command {
+        let mut git = Command::new("git");
+        git.args(args)
             .current_dir(dir)
-            .status()
-            .expect("run git");
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        git
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let status = isolated_git(dir, args).status().expect("run git");
         assert!(
             status.success(),
             "git {:?} failed in {}",
@@ -553,11 +560,7 @@ mod tests {
     }
 
     fn git_output(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .expect("run git output");
+        let out = isolated_git(dir, args).output().expect("run git output");
         assert!(out.status.success(), "git {:?} failed", args);
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
