@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+
+mod ollama_cli;
+
+use ollama_cli::OllamaCli;
 
 #[derive(Debug, Clone, Default)]
 pub struct NoopLlmEngine;
@@ -113,7 +118,7 @@ impl QmdLlmEngine for NoopLlmEngine {
     fn pull_models(&self, refresh: bool) -> QmdResult<Vec<ModelPullResult>> {
         let mut results = Vec::new();
         let ollama_models = required_ollama_models();
-        let installed = ollama_list_models().unwrap_or_default();
+        let installed = OllamaCli::from_env().list_models().unwrap_or_default();
 
         for model in ollama_models {
             if !refresh && installed.contains(&model) {
@@ -207,7 +212,7 @@ impl AdaptiveLlmEngine {
         };
 
         let ollama = if mode != ProviderMode::Noop {
-            Some(OllamaClient::from_env())
+            Some(OllamaClient::new(&cfg, OllamaCli::from_env()))
         } else {
             None
         };
@@ -305,7 +310,8 @@ impl QmdLlmEngine for AdaptiveLlmEngine {
         let mut out = self.fallback.local_models()?;
 
         if self.ollama_enabled()
-            && let Ok(models) = ollama_list_models()
+            && let Some(client) = &self.ollama
+            && let Ok(models) = client.cli.list_models()
         {
             for model in models {
                 out.push(ModelStatus {
@@ -327,36 +333,57 @@ impl QmdLlmEngine for AdaptiveLlmEngine {
 
 #[derive(Debug, Clone)]
 struct OllamaClient {
-    query_model: String,
-    rerank_model: String,
+    cli: OllamaCli,
+    configured_query_model: Option<String>,
+    configured_rerank_model: Option<String>,
+    discovered_model: OnceLock<String>,
 }
 
 impl OllamaClient {
-    fn from_env() -> Self {
-        let cfg = repo_qmd_config().llm;
-        let query_model = cfg
-            .ollama_query_model
-            .clone()
-            .or_else(|| get_dotenv_or_env("QMD_OLLAMA_QUERY_MODEL"))
-            .unwrap_or_else(|| {
-                best_ollama_model_candidate().unwrap_or_else(|| "qwen2.5-coder:3b".into())
-            });
-        let rerank_model = cfg
-            .ollama_rerank_model
-            .clone()
-            .or_else(|| get_dotenv_or_env("QMD_OLLAMA_RERANK_MODEL"))
-            .unwrap_or_else(|| query_model.clone());
+    /// Must not contact Ollama: the MCP server builds the engine before it reads its first
+    /// message, so anything slow here is a connection timeout for the client.
+    fn new(cfg: &RepoLlmConfig, cli: OllamaCli) -> Self {
         Self {
-            query_model,
-            rerank_model,
+            cli,
+            configured_query_model: cfg
+                .ollama_query_model
+                .clone()
+                .or_else(|| get_dotenv_or_env("QMD_OLLAMA_QUERY_MODEL")),
+            configured_rerank_model: cfg
+                .ollama_rerank_model
+                .clone()
+                .or_else(|| get_dotenv_or_env("QMD_OLLAMA_RERANK_MODEL")),
+            discovered_model: OnceLock::new(),
         }
+    }
+
+    /// The configured model, or the best installed one. Only a successful discovery is kept,
+    /// so a server started later is still found.
+    fn query_model(&self) -> String {
+        if let Some(model) = self
+            .configured_query_model
+            .as_ref()
+            .or_else(|| self.discovered_model.get())
+        {
+            return model.clone();
+        }
+        match best_ollama_model_candidate(&self.cli) {
+            Some(model) => self.discovered_model.get_or_init(|| model).clone(),
+            None => "qwen2.5-coder:3b".into(),
+        }
+    }
+
+    fn rerank_model(&self) -> String {
+        self.configured_rerank_model
+            .clone()
+            .unwrap_or_else(|| self.query_model())
     }
 
     fn expand_query(&self, query: &str) -> QmdResult<Vec<String>> {
         let prompt = format!(
             "Rewrite the query into 2-4 short search variants. Return JSON array of strings only.\nQuery: {query}"
         );
-        let text = self.generate(&self.query_model, &prompt)?;
+        let text = self.cli.generate(&self.query_model(), &prompt)?;
         let variants = parse_json_string_array(&text).unwrap_or_else(|| vec![query.to_string()]);
         Ok(variants
             .into_iter()
@@ -383,7 +410,7 @@ impl OllamaClient {
         let prompt = format!(
             "Given query and candidates, output JSON array of objects {{\"idx\": number, \"score\": number}} in [0,1].\nQuery: {query}\nCandidates:\n{payload}"
         );
-        let response = self.generate(&self.rerank_model, &prompt)?;
+        let response = self.cli.generate(&self.rerank_model(), &prompt)?;
         let parsed = parse_json_rerank(&response);
 
         if parsed.is_empty() {
@@ -404,24 +431,6 @@ impl OllamaClient {
         }
         candidates.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.file.cmp(&b.file)));
         Ok(candidates)
-    }
-
-    fn generate(&self, model: &str, prompt: &str) -> QmdResult<String> {
-        let output = Command::new("ollama")
-            .arg("run")
-            .arg(model)
-            .arg(prompt)
-            .output()
-            .map_err(|e| QmdError::Internal(format!("failed to start ollama: {e}")))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(QmdError::Internal(format!(
-                "ollama run failed ({:?}): {}",
-                output.status.code(),
-                stderr.trim()
-            )));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 }
 
@@ -480,34 +489,8 @@ fn required_ollama_models() -> Vec<String> {
     ]
 }
 
-fn ollama_list_models() -> QmdResult<Vec<String>> {
-    let output = Command::new("ollama")
-        .arg("list")
-        .output()
-        .map_err(|e| QmdError::Internal(format!("failed to run ollama list: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(QmdError::Internal(format!(
-            "ollama list failed ({:?}): {}",
-            output.status.code(),
-            stderr.trim()
-        )));
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut models = Vec::new();
-    for line in text.lines().skip(1) {
-        let name = line.split_whitespace().next().unwrap_or_default();
-        if !name.is_empty() {
-            models.push(name.to_string());
-        }
-    }
-    Ok(models)
-}
-
-fn best_ollama_model_candidate() -> Option<String> {
-    let models = ollama_list_models().ok()?;
+fn best_ollama_model_candidate(cli: &OllamaCli) -> Option<String> {
+    let models = cli.list_models().ok()?;
     let preferred = [
         "qwen2.5-coder:3b",
         "qwen2.5-coder:7b",
@@ -729,4 +712,32 @@ fn parse_boolish(value: &str) -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes" | "on"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
+
+    /// Why: model discovery inside the constructor ran before the MCP server read its first
+    /// message and hung start-up whenever Ollama was not running. The listener stands in for
+    /// the Ollama server, so any contact shows up as a pending connection.
+    #[test]
+    fn building_the_client_does_not_contact_ollama_but_using_it_does() {
+        let server = TcpListener::bind("127.0.0.1:0").expect("bind");
+        server.set_nonblocking(true).expect("nonblocking");
+        let port = server.local_addr().expect("address").port();
+        let cli = OllamaCli::new("no-such-ollama-program", ("127.0.0.1".into(), port));
+
+        let mut client = OllamaClient::new(&RepoLlmConfig::default(), cli);
+        client.configured_query_model = None;
+        let pending = server.accept().map(|_| ()).map_err(|e| e.kind());
+        assert_eq!(pending, Err(ErrorKind::WouldBlock));
+
+        // Positive control: the listener does see the first use.
+        assert_eq!(client.query_model(), "qwen2.5-coder:3b");
+        assert!(server.accept().is_ok(), "first use must probe the server");
+        assert!(client.discovered_model.get().is_none());
+    }
 }

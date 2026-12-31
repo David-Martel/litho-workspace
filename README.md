@@ -322,6 +322,7 @@ context_window = 131072                      # Model context window size
 | Variable | Description |
 |----------|-------------|
 | `OLLAMA_URL` | Ollama API URL (default: `http://localhost:11434`) |
+| `OLLAMA_HOST` | Address of the Ollama server that QMD search uses (default: `127.0.0.1:11434`). QMD does not start Ollama: if nothing is listening there, `query` ranks results without a model |
 | `DATABASE_URL` | PostgreSQL connection string (for postgres QMD backend) |
 | `CODEX_BINARY_PATH` / `CODEX_BIN` | Path to Codex CLI binary |
 | `CODEX_MODEL` | Default model for Codex provider |
