@@ -9,8 +9,8 @@ function Resolve-RealCargoExe {
     }
   }
 
-  $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
-  if ($cargo) { return $cargo }
+  $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
+  if ($cargo) { return $cargo.Source }
   return "cargo"
 }
 
@@ -84,8 +84,9 @@ function Enable-LithoSccache {
     [switch]$AllowFallback
   )
 
-  $sccacheExe = (Get-Command sccache.exe -ErrorAction SilentlyContinue).Source
-  if (-not $sccacheExe) {
+  # Strict mode: .Source on a missing command throws, so test the command first.
+  $sccache = Get-Command sccache.exe -ErrorAction SilentlyContinue
+  if (-not $sccache) {
     Write-Warning "sccache.exe not found. Falling back to direct rustc."
     $env:RUSTC_WRAPPER = ""
     return
@@ -94,6 +95,8 @@ function Enable-LithoSccache {
   if (-not $env:SCCACHE_SERVER_PORT -or [string]::IsNullOrWhiteSpace($env:SCCACHE_SERVER_PORT)) {
     $env:SCCACHE_SERVER_PORT = (Get-LithoFreeTcpPort).ToString()
   }
+
+  $sccacheExe = $sccache.Source
 
   $env:RUSTC_WRAPPER = "sccache"
   $output = & $sccacheExe --start-server 2>&1

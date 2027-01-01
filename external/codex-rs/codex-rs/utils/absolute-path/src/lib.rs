@@ -123,6 +123,14 @@ impl TryFrom<PathBuf> for AbsolutePathBuf {
     }
 }
 
+impl std::str::FromStr for AbsolutePathBuf {
+    type Err = std::io::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::from_absolute_path(value)
+    }
+}
+
 impl TryFrom<&str> for AbsolutePathBuf {
     type Error = std::io::Error;
 

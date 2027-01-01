@@ -7,6 +7,8 @@ on:
     - cron: "0 7 * * 1"
 
 env:
+  # Replaces the native-CPU rustflags in .cargo/config.toml: the cache moves between runner CPUs.
+  RUSTFLAGS: "-C target-cpu=x86-64"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -16,13 +18,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - uses: ./.github/actions/compiler-cache
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
