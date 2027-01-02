@@ -145,11 +145,12 @@ jobs:
   # ---------------------------------------------------------------------------
   # qmd-quality: focused quality gate for Rust-native qmd integration.
   # Runs coverage + benchmark framework on qmd crates and integration packages.
+  # This job builds its own inputs. Keep it independent so both required
+  # Windows checks can start together and report failures on the same push.
   # ---------------------------------------------------------------------------
   qmd-quality:
     name: QMD Coverage / Bench
     runs-on: windows-latest
-    needs: build
 
     steps:
       - name: Checkout repository
