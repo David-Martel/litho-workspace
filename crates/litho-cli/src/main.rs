@@ -145,7 +145,7 @@ struct GenerateArgs {
     path: PathBuf,
 
     /// Documentation provider to use.
-    #[arg(long, value_enum, default_value_t = Provider::CodexLib)]
+    #[arg(long, value_enum, default_value_t)]
     provider: Provider,
 
     /// Directory where generated documentation files are written.
@@ -161,11 +161,14 @@ struct GenerateArgs {
     model: Option<String>,
 }
 
-#[derive(Debug, Clone, ValueEnum)]
+#[derive(Debug, Clone, Default, ValueEnum)]
 enum Provider {
-    /// Use OpenAI Codex-CLI via direct library call (recommended).
+    /// Use the embedded Codex library.
+    #[cfg(feature = "codex-lib")]
+    #[default]
     CodexLib,
     /// Use OpenAI Codex-CLI via subprocess execution.
+    #[cfg_attr(not(feature = "codex-lib"), default)]
     CodexExec,
 }
 
@@ -383,6 +386,7 @@ async fn cmd_generate(args: GenerateArgs) -> anyhow::Result<()> {
     );
 
     let generator: Box<dyn litho_codex::provider::DocGenerator> = match args.provider {
+        #[cfg(feature = "codex-lib")]
         Provider::CodexLib => Box::new(litho_codex::exec::CodexLibGenerator {
             model: args
                 .model

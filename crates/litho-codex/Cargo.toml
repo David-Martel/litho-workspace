@@ -3,6 +3,10 @@ name = "litho-codex"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["codex-lib"]
+codex-lib = ["dep:codex-exec", "dep:codex-utils-cli", "dep:codex-protocol", "dep:codex-core"]
+
 [dependencies]
 litho-core = { workspace = true }
 litho-extract = { workspace = true }
@@ -13,7 +17,7 @@ tokio = { workspace = true }
 async-trait = { workspace = true }
 
 # Codex-RS Library Integration
-codex-exec = { path = "../../external/codex-rs/codex-rs/exec" }
-codex-utils-cli = { path = "../../external/codex-rs/codex-rs/utils/cli" }
-codex-protocol = { path = "../../external/codex-rs/codex-rs/protocol" }
-codex-core = { path = "../../external/codex-rs/codex-rs/core" }
+codex-exec = { path = "../../external/codex-rs/codex-rs/exec", optional = true }
+codex-utils-cli = { path = "../../external/codex-rs/codex-rs/utils/cli", optional = true }
+codex-protocol = { path = "../../external/codex-rs/codex-rs/protocol", optional = true }
+codex-core = { path = "../../external/codex-rs/codex-rs/core", optional = true }
