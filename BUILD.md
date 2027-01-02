@@ -240,6 +240,17 @@ cargo build-gen    # Build litho-generator only (jobs=1)
 cargo test-safe    # Run tests for core + extract + generator
 ```
 
+## Local diagnostics
+
+Open `litho.code-workspace` for optional rust-analyzer Clippy diagnostics on the saved package.
+The [Cargo aliases](.cargo/config.toml) run independently of the editor.
+
+- `cargo litho-check-cli` rejects warnings, panic macros, unwrap and expect in the production CLI.
+- `cargo litho-lint` checks all first-party targets without linting dependency sources.
+- In a clean, disposable checkout, `cargo litho-fix` applies compiler suggestions to first-party packages.
+  Review `git diff`, then rerun both checks and the relevant [tests](.config/nextest.toml).
+  Keep Git Guard enabled. A missing value needs a domain-specific recovery path.
+
 ## Tiered Build Script
 
 For OOM-prone environments, `scripts/build-tiered.ps1` splits the build into
