@@ -82,3 +82,8 @@ build-safe = """build \
 build-tui = "build -p codex-tui --jobs 1"
 build-gen = "build -p litho-generator --jobs 1"
 test-safe = """nextest run -p litho-core -p litho-extract -p litho-generator --no-fail-fast"""
+
+# Scope Clippy and rustfix to first-party packages. Keep the clean-tree guard.
+litho-lint = "clippy --locked --no-deps --all-targets -p litho-* -- -D warnings"
+litho-fix = "clippy --locked --no-deps --fix -p litho-*"
+litho-check-cli = "clippy --locked --no-deps -p litho-cli --bin litho -- -D warnings -D clippy::panic -D clippy::unwrap_used -D clippy::expect_used"
