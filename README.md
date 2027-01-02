@@ -333,10 +333,23 @@ context_window = 131072                      # Model context window size
 |----------|-------------|
 | `OLLAMA_URL` | Ollama API URL (default: `http://localhost:11434`) |
 | `OLLAMA_HOST` | Address of the Ollama server that QMD search uses (default: `127.0.0.1:11434`). QMD does not start Ollama: if nothing is listening there, `query` ranks results without a model |
-| `DATABASE_URL` | PostgreSQL connection string (for postgres QMD backend) |
+| `QMD_DATABASE_URL` / `DATABASE_URL` | PostgreSQL connection string (for postgres QMD backend) |
 | `CODEX_BINARY_PATH` / `CODEX_BIN` | Path to Codex CLI binary |
 | `CODEX_MODEL` | Default model for Codex provider |
 | `LITHO_BUILD_VERSION` | Build version override |
+
+For a PostgreSQL backend that requires encryption, set `sslmode=require` in
+the connection URL (for example, `postgresql://db.example.org/index?sslmode=require`).
+The [storage connector](crates/litho-qmd-storage/src/lib.rs) applies that mode
+to the initial probe, database creation and pooled connections. It verifies
+the server certificate and hostname using native TLS. Requiring TLS conflicts
+with `QMD_PG_ALLOW_TLS=false` or `QMD_PG_TLS_INSECURE=true`.
+
+Use `sslmode=disable` only for intentional plaintext. With `sslmode=prefer`,
+the driver requests TLS first but accepts plaintext if the server refuses
+TLS or the client disallows it. Connection URLs reject unsupported or
+repeated `sslmode` values. Run the [loopback tests](crates/litho-qmd-storage/src/pg_policy.rs)
+with `cargo test --locked -p litho-qmd-storage --lib pg_policy`.
 
 ---
 
