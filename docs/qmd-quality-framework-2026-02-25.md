@@ -61,7 +61,10 @@ Artifacts:
 
 ## CI integration
 
-`.github/workflows/ci.yml` includes `qmd-quality` job:
+The [CI workflow](../.github/workflows/ci.yml) schedules **QMD Coverage / Bench**
+independently of **Build / Test / Clippy**. Both Windows checks are required.
+Each has its own checkout and toolchain, so either can report a failure first.
+The QMD job performs these steps.
 
 - installs `llvm-tools-preview` + `cargo-llvm-cov`
 - runs `scripts/qmd-quality.ps1`
