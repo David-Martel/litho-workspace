@@ -159,6 +159,7 @@ fn open_browser(url: &str) -> anyhow::Result<()> {
         anyhow::bail!("Automatic browser opening not supported on this platform");
     }
 
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     Ok(())
 }
 
