@@ -311,6 +311,14 @@ Configured in `lefthook.yml`:
 | pre-commit | `cargo clippy -D warnings` | All 11 litho crates, only when `.rs` staged |
 | pre-push | `cargo nextest run` | litho-core + litho-extract + litho-generator |
 
+A linked worktree can pass its own Git directory to the pre-push hook. The
+[change detector](crates/litho-generator/src/integrations/change_detector.rs)
+clears Git's repository-local environment before inspecting another project.
+Its temporary repositories also set their Git directory and worktree explicitly.
+Run `cargo test --locked -p litho-generator --lib integrations::change_detector::tests`
+to exercise the [isolation check](crates/litho-generator/src/integrations/change_detector/tests/git_fixture.rs)
+and the two fixture commits.
+
 ```bash
 # Install hooks
 lefthook install
