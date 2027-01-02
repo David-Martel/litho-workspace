@@ -386,7 +386,7 @@ winsafe = "0.0.19"
 wiremock = "0.6"
 x509-parser = "0.15"
 zeroize = "1.8.2"
-zip = "2.4.2"
+zip = "9.10.1"
 zstd = "0.13"
 
 [workspace.lints]
