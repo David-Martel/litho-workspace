@@ -145,6 +145,16 @@ The [CLI provider](crates/litho-codex/src/exec.rs) and
 send prompts over stdin to an ephemeral, read-only [Codex session](https://developers.openai.com/codex/noninteractive/).
 Litho reads a fresh final-message file after a successful exit and writes the documentation
 itself. The CLI provider allows 120 seconds. The generator uses its configured timeout.
+Cross-provider fallback is off by default. Pass `--codex-as-fallback` to
+`litho-generator` for a generation run only if Codex may receive project content
+when the primary provider fails. The configured Codex service may be external.
+The generator ignores `codex_as_fallback` in TOML, including older saved settings.
+Fallback uses `CODEX_MODEL` or the Codex default. Set `CODEX_BINARY_PATH`
+or pass a trusted file with `--config` to select the generation executable.
+Inspect project settings before generating docs. Auto-discovered TOML still
+selects the primary provider and its endpoint.
+Unix request directories are created with owner-only permissions.
+
 Codex CLI 0.180.0 rejects `--full-auto` and `-q`. Neither flag is needed here.
 Run `cargo test --locked -p litho-core --features codex-exec --lib codex_exec`
 to check the transport offline. The embedded provider still uses the vendored library.

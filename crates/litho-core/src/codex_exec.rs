@@ -114,7 +114,7 @@ impl CodexExec<'_> {
     /// # Errors
     /// Fails on timeout, I/O failure, nonzero exit or missing/empty output.
     pub async fn run(&self, prompt: &str, schema: Option<&[u8]>) -> Result<String> {
-        let dir = tempfile::tempdir().context("creating Codex request directory")?;
+        let dir = request_dir().context("creating Codex request directory")?;
         let output = dir.path().join("response.txt");
         let schema_path = dir.path().join("schema.json");
         if let Some(bytes) = schema {
@@ -125,6 +125,17 @@ impl CodexExec<'_> {
         let cmd = self.command(&output, schema.map(|_| schema_path.as_path()))?;
         exchange(cmd, prompt, &output, self.timeout).await
     }
+}
+
+fn request_dir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("litho-codex-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
 }
 
 async fn exchange(
@@ -161,3 +172,6 @@ async fn exchange(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod privacy;

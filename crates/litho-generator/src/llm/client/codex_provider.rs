@@ -170,13 +170,8 @@ pub fn parse_json_response(response: &str) -> Result<Value> {
         .trim_end_matches("```")
         .trim();
 
-    serde_json::from_str::<Value>(cleaned).with_context(|| {
-        let preview: String = response.chars().take(200).collect();
-        format!(
-            "[CodexRs] Failed to parse JSON from codex output. Preview: {}",
-            preview
-        )
-    })
+    serde_json::from_str::<Value>(cleaned)
+        .context("[CodexRs] Failed to parse JSON from codex output")
 }
 
 fn extract_from_code_block(text: &str) -> Option<String> {
