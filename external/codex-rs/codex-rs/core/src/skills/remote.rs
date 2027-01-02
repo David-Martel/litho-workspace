@@ -212,6 +212,24 @@ fn is_zip_payload(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"PK\x07\x08")
 }
 
+// Litho builds this module with zip 9. The standalone Codex snapshot still uses
+// zip 2. Keep each reader's own filename decoding and propagate decoding errors.
+trait DecodedZipName {
+    fn decoded_name(self) -> zip::result::ZipResult<String>;
+}
+
+impl DecodedZipName for &str {
+    fn decoded_name(self) -> zip::result::ZipResult<String> {
+        Ok(self.to_owned())
+    }
+}
+
+impl DecodedZipName for zip::result::ZipResult<std::borrow::Cow<'_, str>> {
+    fn decoded_name(self) -> zip::result::ZipResult<String> {
+        self.map(std::borrow::Cow::into_owned)
+    }
+}
+
 fn extract_zip_to_dir(
     bytes: Vec<u8>,
     output_dir: &Path,
@@ -225,7 +243,10 @@ fn extract_zip_to_dir(
         if file.is_dir() {
             continue;
         }
-        let raw_name = file.name().to_string();
+        let raw_name = file
+            .name()
+            .decoded_name()
+            .context("Failed to read zip entry name")?;
         let normalized = normalize_zip_name(&raw_name, prefix_candidates);
         let Some(normalized) = normalized else {
             continue;
@@ -311,4 +332,98 @@ async fn fetch_remote_skill(config: &Config, hazelnut_id: &str) -> Result<Remote
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    /// A deflated archive as the skill download delivers it.
+    fn skill_zip(entries: &[(&str, &str)]) -> Result<Vec<u8>> {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, body) in entries {
+            writer.start_file(*name, SimpleFileOptions::default())?;
+            writer.write_all(body.as_bytes())?;
+        }
+        Ok(writer.finish()?.into_inner())
+    }
+
+    // Protects: both supported ZIP readers supply decoded names to the path checks.
+    // Detects: changing a Unicode filename or accepting a failed decode as a filename.
+    // Needs: no filesystem or network.
+    // Breadcrumb: external/codex-rs/codex-rs/core/src/skills/remote.rs, DecodedZipName
+    #[test]
+    fn extraction_preserves_decoded_names_and_propagates_errors() -> Result<()> {
+        use std::borrow::Cow;
+        use zip::result::ZipError;
+        use zip::result::ZipResult;
+
+        let name = "résumé.md";
+        let decoded: ZipResult<Cow<'_, str>> = Ok(Cow::Borrowed(name));
+        let invalid: ZipResult<Cow<'_, str>> = Err(ZipError::UnsupportedArchive(
+            "unsupported entry name encoding",
+        ));
+        assert_eq!(name.decoded_name()?, name);
+        assert_eq!(decoded.decoded_name()?, name);
+        assert!(matches!(
+            invalid.decoded_name(),
+            Err(ZipError::UnsupportedArchive(
+                "unsupported entry name encoding"
+            ))
+        ));
+        Ok(())
+    }
+
+    // Protects: only requested skill files are installed after removing the archive prefix.
+    // Detects: a broken ZIP reader, incorrect prefix handling, or ignoring the allowlist.
+    // Needs: a writable temporary directory and an in-memory archive.
+    // Breadcrumb: external/codex-rs/codex-rs/core/src/skills/remote.rs, extract_zip_to_dir
+    #[test]
+    fn extraction_writes_only_the_listed_files_under_the_skill_prefix() -> Result<()> {
+        let out = tempfile::tempdir()?;
+        let bytes = skill_zip(&[("skill/SKILL.md", "body"), ("skill/unlisted.md", "no")])?;
+
+        extract_zip_to_dir(
+            bytes,
+            out.path(),
+            &HashSet::from(["SKILL.md".to_string()]),
+            &["skill".to_string()],
+        )?;
+
+        let written = std::fs::read_to_string(out.path().join("SKILL.md"))?;
+        assert_eq!(written, "body");
+        assert!(!out.path().join("unlisted.md").exists());
+        Ok(())
+    }
+
+    // Protects: even a listed file cannot leave the destination directory.
+    // Detects: bypassing safe_join, silently skipping the entry, or an unrelated read failure.
+    // Needs: a writable temporary directory and an in-memory archive.
+    // Breadcrumb: external/codex-rs/codex-rs/core/src/skills/remote.rs, safe_join
+    #[test]
+    fn extraction_refuses_a_listed_entry_that_leaves_the_output_dir() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let out = root.path().join("out");
+        let bytes = skill_zip(&[("../escape.md", "body")])?;
+
+        let result = extract_zip_to_dir(
+            bytes,
+            &out,
+            &HashSet::from(["../escape.md".to_string()]),
+            &[],
+        );
+
+        let Err(error) = result else {
+            anyhow::bail!("accepted a listed parent directory component");
+        };
+        assert_eq!(
+            error.to_string(),
+            "Invalid file path in remote skill payload: ../escape.md"
+        );
+        assert!(!root.path().join("escape.md").exists());
+        Ok(())
+    }
 }
