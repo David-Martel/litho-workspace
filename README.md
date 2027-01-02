@@ -53,6 +53,21 @@ In an existing checkout, inspect status and preserve local work before updating.
 cargo build -p litho-cli -p litho-generator -p litho-book -p litho-qmd-cli -p litho-qmd-mcp
 ```
 
+For extraction, search, or generation through the installed Codex CLI, build
+just [litho-cli](crates/litho-cli/Cargo.toml) without the embedded provider.
+
+```bash
+cargo build --locked -p litho-cli --no-default-features
+cargo test --locked -p litho-cli --no-default-features --test provider_features
+cargo run --locked -p litho-cli --no-default-features -- generate --help
+```
+
+This build selects `codex-exec` for generation and rejects `--provider codex-lib`.
+Only generation needs the installed Codex executable. The normal build keeps
+both choices and defaults to `codex-lib`. See the [dependency graph](ARCHITECTURE.md#crate-dependency-graph).
+For local inference, [test Codex against llama.cpp](docs/local-codex.md)
+before generating documentation.
+
 ### Generate documentation for a project
 
 ```bash
@@ -141,7 +156,7 @@ optional QMD evidence. Review the result for factual accuracy and coverage.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--provider` | `codex-lib` | Provider: `codex-lib` (in-process) or `codex-exec` (subprocess) |
+| `--provider` | `codex-lib` when compiled, otherwise `codex-exec` | `codex-lib` runs in process. `codex-exec` launches the installed CLI. |
 | `--output <DIR>` | `./litho-docs/` | Output directory for generated docs |
 | `--model <MODEL>` | provider default | Model identifier (e.g. `o3`, `o4-mini`) |
 
@@ -411,9 +426,10 @@ with `cargo test --locked -p litho-qmd-storage --lib pg_policy`.
 
 ### External
 
-`external/codex-rs/` contains a customized OpenAI Codex fork (52 crates).
-Not a vanilla upstream -- tracked as regular files with local modifications.
-Not part of the default build or test surface.
+`external/codex-rs/` contains a customized OpenAI Codex snapshot tracked as
+regular files. The default CLI links its library. The build above with
+`--no-default-features` skips compiling the vendored packages. Keep the
+snapshot in the checkout because Cargo still reads its workspace manifests.
 
 ---
 
@@ -476,7 +492,7 @@ litho validate /path/to/target-repo/.litho-docs
 ## Build Commands
 
 ```bash
-# Build all litho crates (excludes codex-rs)
+# Build all workspace members, including the vendored Codex crates
 cargo build --workspace
 
 # Run tests

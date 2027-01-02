@@ -8,6 +8,10 @@ build = "build.rs"
 name = "litho"
 path = "src/main.rs"
 
+[features]
+default = ["codex-lib"]
+codex-lib = ["litho-codex/codex-lib"]
+
 [dependencies]
 litho-core = { workspace = true }
 litho-extract = { workspace = true }

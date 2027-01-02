@@ -153,15 +153,24 @@ research -> compose -> validate), use `litho-generator` directly.
 
 ## Crate Dependency Graph
 
+The [CLI](crates/litho-cli/Cargo.toml) forwards its default `codex-lib`
+feature to [litho-codex](crates/litho-codex/Cargo.toml). The
+[installed CLI build](README.md#build) disables that feature. Select only
+`-p litho-cli` for this build because selecting other workspace members
+can enable the embedded dependencies again. Compare the resolved graphs
+with `cargo tree --locked -p litho-cli -e normal,build` and the same command
+with `--no-default-features`. The latter should contain no packages under
+`external/codex-rs`.
+
 ```
 litho-cli -----> litho-extract
-             |-> litho-codex -----> codex-rs (external/)
+             |-> litho-codex -----> codex-rs (codex-lib feature)
+             |                 |--> installed codex (subprocess)
              |-> litho-core
-             |-> litho-qmd-cli
+             |-> litho-qmd-core, litho-qmd-storage, litho-qmd-llm
 
 litho-generator -> litho-extract
                 |-> litho-core
-                |-> litho-codex
 
 litho-qmd-cli -> litho-qmd-core
               |-> litho-qmd-storage

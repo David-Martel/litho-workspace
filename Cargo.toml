@@ -89,7 +89,7 @@ repository = "https://github.com/David-Martel/litho-workspace"
 # Internal Workspace Crates
 litho-core = { path = "crates/litho-core" }
 litho-extract = { path = "crates/litho-extract" }
-litho-codex = { path = "crates/litho-codex" }
+litho-codex = { path = "crates/litho-codex", default-features = false }
 
 # Internal Codex-RS Crates (Inherited)
 codex-ansi-escape = { path = "external/codex-rs/codex-rs/ansi-escape" }

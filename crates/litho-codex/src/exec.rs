@@ -86,11 +86,13 @@ impl DocGenerator for CodexExecGenerator {
 }
 
 /// A [`DocGenerator`] that calls the `codex` library directly.
+#[cfg(feature = "codex-lib")]
 pub struct CodexLibGenerator {
     /// Codex model identifier.
     pub model: String,
 }
 
+#[cfg(feature = "codex-lib")]
 impl Default for CodexLibGenerator {
     fn default() -> Self {
         Self {
@@ -99,6 +101,7 @@ impl Default for CodexLibGenerator {
     }
 }
 
+#[cfg(feature = "codex-lib")]
 #[async_trait]
 impl DocGenerator for CodexLibGenerator {
     async fn validate_readiness(&self) -> anyhow::Result<()> {
@@ -168,19 +171,23 @@ impl DocGenerator for CodexLibGenerator {
     }
 }
 
-/// Convenience wrapper used by the CLI.
+/// Generate documentation using the build's default provider.
 ///
-/// Invokes [`CodexLibGenerator`] with default settings, treating the current
-/// directory as the project root.
+/// Uses the embedded library when enabled and the installed CLI otherwise.
+/// The current directory is the project root.
 pub async fn generate(
     extracted: &ExtractedCodebase,
     output_path: &Path,
 ) -> anyhow::Result<Vec<DocumentSection>> {
+    #[cfg(feature = "codex-lib")]
     let generator = CodexLibGenerator::default();
+    #[cfg(not(feature = "codex-lib"))]
+    let generator = CodexExecGenerator::default();
     let project_path = Path::new(".");
     generator
         .generate(extracted, project_path, output_path)
         .await
+        .with_context(|| format!("generating documentation in {}", output_path.display()))
 }
 
 fn documentation_section(content: String) -> DocumentSection {
