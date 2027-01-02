@@ -29,7 +29,7 @@ harness = false
 [dependencies]
 litho-core = { workspace = true }
 litho-extract = { workspace = true }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { workspace = true, features = ["charset", "http2", "system-proxy"] }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
@@ -54,7 +54,7 @@ glob = "0.3"
 tracing = { workspace = true }
 blake3 = "1"
 pulldown-cmark = { workspace = true }
-ollama-rs = "0.3"
+ollama-rs = { version = "0.3", default-features = false }
 url = "2"
 lru = { workspace = true }
 rusqlite = { workspace = true, features = ["bundled"] }
