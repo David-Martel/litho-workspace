@@ -38,6 +38,34 @@ impl ChangeSet {
     }
 }
 
+/// Run Git against the requested project even when called from another repository's hook.
+fn project_git(dir: &Path) -> std::process::Command {
+    let mut git = std::process::Command::new("git");
+    git.current_dir(dir);
+    // Keep in sync with git rev-parse --local-env-vars. A linked worktree's
+    // pre-push hook can export an absolute GIT_DIR that overrides current_dir.
+    for name in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        git.env_remove(name);
+    }
+    git
+}
+
 /// Detect changes between the manifest's recorded state and current HEAD.
 pub async fn detect_changes(
     project_path: &Path,
@@ -58,9 +86,8 @@ pub async fn detect_changes(
     };
 
     // Run git diff to get changed files
-    let output = tokio::process::Command::new("git")
+    let output = tokio::process::Command::from(project_git(project_path))
         .args(["diff", "--name-status", &format!("{}..HEAD", git_commit)])
-        .current_dir(project_path)
         .output()
         .await
         .context("Failed to run git diff")?;
@@ -150,9 +177,8 @@ pub async fn detect_changes(
 
 /// Get the current git commit hash (short form).
 pub async fn get_git_commit(project_path: &Path) -> Option<String> {
-    let output = tokio::process::Command::new("git")
+    let output = tokio::process::Command::from(project_git(project_path))
         .args(["rev-parse", "--short", "HEAD"])
-        .current_dir(project_path)
         .output()
         .await
         .ok()?;
@@ -166,9 +192,8 @@ pub async fn get_git_commit(project_path: &Path) -> Option<String> {
 
 /// Get the current git branch name.
 pub async fn get_git_branch(project_path: &Path) -> Option<String> {
-    let output = tokio::process::Command::new("git")
+    let output = tokio::process::Command::from(project_git(project_path))
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(project_path)
         .output()
         .await
         .ok()?;
@@ -541,13 +566,18 @@ mod tests {
     /// Git for a throwaway repository, without the developer's global or system
     /// configuration: their hooks and commit signing must not run inside a test.
     fn isolated_git(dir: &Path, args: &[&str]) -> Command {
-        let mut git = Command::new("git");
-        git.args(args)
-            .current_dir(dir)
+        let mut git = project_git(dir);
+        git.arg("--git-dir")
+            .arg(dir.join(".git"))
+            .arg("--work-tree")
+            .arg(dir)
+            .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1");
         git
     }
+
+    mod git_fixture;
 
     fn run_git(dir: &Path, args: &[&str]) {
         let status = isolated_git(dir, args).status().expect("run git");
