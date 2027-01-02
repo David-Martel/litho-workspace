@@ -67,6 +67,10 @@ pub struct Args {
     #[arg(long)]
     pub llm_provider: Option<String>,
 
+    /// Allow fallback to Codex, which may send project content to an external service.
+    #[arg(long)]
+    pub codex_as_fallback: bool,
+
     /// Target language (zh, en, ja, ko, de, fr, ru, vi)
     #[arg(long)]
     pub target_language: Option<String>,
@@ -291,6 +295,11 @@ impl Args {
         }
 
         // Override LLM configuration
+        config.llm.codex_as_fallback = self.codex_as_fallback;
+        if self.config.is_none() {
+            // Use operator-controlled discovery instead of a scanned project's executable.
+            config.llm.codex_binary_path = None;
+        }
         if let Some(provider_str) = self.llm_provider {
             if let Ok(provider) = provider_str.parse::<LLMProvider>() {
                 config.llm.provider = provider;
