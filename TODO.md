@@ -1,8 +1,23 @@
 # Litho Workspace TODOs
 
-Last updated: 2026-04-01 (Session 55: full re-evaluation, crate research, async audit, simplification pass)
+Reviewed on 2027-01-02 against [the CI baseline](https://github.com/David-Martel/litho-workspace/commit/b7c341506a185d0713bf2a71d9db941766771b25).
+The April 2026 estimates below are historical. The
+[hosted build](https://github.com/David-Martel/litho-workspace/actions/runs/53038448579)
+ran 653 tests and another 12 storage tests. The pre-push hook covers a smaller set.
 
-Current state: 540 tests, 11 crates, 5 binaries, repo PUBLIC, Rust 1.94
+## Next integration checks
+
+- [ ] Exercise the [Codex transport](crates/litho-core/src/codex_exec.rs) on a small
+  repository. Verify actual generated files, model fallback, elapsed time and peak memory.
+  A successful process exit or a cached document alone cannot prove generation.
+- [ ] Compare the installed CLI with the embedded provider on identical input before
+  changing the default. Time server startup separately from turns. Require equivalent
+  structured responses, cancellation and isolated sessions before adding a persistent server.
+- [ ] Check the full-rebuild signal before the empty change list in
+  [the incremental workflow](crates/litho-generator/src/generator/workflow.rs).
+  Test missing and invalid revisions and an unchanged valid revision.
+- [ ] Bound [MCP healthcheck time](https://github.com/David-Martel/litho-workspace/issues/6)
+  and verify [Windows parent-exit handling](https://github.com/David-Martel/litho-workspace/issues/7).
 
 ---
 
@@ -19,13 +34,12 @@ Current state: 540 tests, 11 crates, 5 binaries, repo PUBLIC, Rust 1.94
 - [ ] Add `insta` snapshot tests for litho-extract JSON output (deterministic, catches regressions)
 - [ ] Add `wiremock` HTTP mock tests for LLM client (test retry/fallback without real Ollama)
 - [ ] Add `rstest` parameterized tests for multi-language AST extraction
-- [ ] Target: 600+ tests, 60% coverage (currently 540)
+- [x] Run 600 or more Litho tests in hosted CI.
+- [ ] Measure workspace coverage and reach 60%. The QMD coverage job measures a subset.
 
 ### Crate Upgrades (drop-in improvements)
 - [ ] Replace custom in-memory LRU cache with `moka` 0.12 (`moka::future::Cache`)
   — concurrent, async-native, TTL/size-bounded, zero custom code needed
-- [ ] Add `insta` 1.x for snapshot testing (test extract output stability)
-- [ ] Add `wiremock` 0.6 for HTTP mocking (test LLM client paths without network)
 
 ---
 
@@ -65,7 +79,6 @@ server and CLI on I/O.
 ### Regression Infrastructure
 - [ ] **Snapshot golden reference**: run `litho-generator` on a small fixture project,
   commit output as `tests/fixtures/golden-output/`, diff against future runs
-- [ ] **`insta` integration**: use `insta::assert_snapshot!` for extract output stability
 - [ ] Terminology consistency checker (beyond current 6-dimension validator)
 
 ### Integration Tests (4 remaining gaps)
@@ -89,10 +102,12 @@ Audit confirmed three crates are too thin for independent compilation units:
   `repo_qmd_config`, `repo_dotenv_values`, `get_dotenv_or_env`). Two incompatible
   `RepoQmdConfig` struct definitions. Merging fixes both duplication and the config
   divergence. Add tests (currently 0).
-- [ ] **Keep `litho-codex` separate** — it firewalls the 52-crate codex-rs dependency
-  tree. BUT reconcile the two parallel Codex paths: `litho-codex` (used by litho-cli)
-  vs `litho-generator/codex_provider.rs` (subprocess, used by litho-generator).
-  Pick one integration pattern.
+- [x] Share [one subprocess adapter](crates/litho-core/src/codex_exec.rs) between
+  [litho-codex](crates/litho-codex/src/exec.rs) and the
+  [generator](crates/litho-generator/src/llm/client/codex_provider.rs).
+- [ ] Make the [embedded dependencies](crates/litho-codex/Cargo.toml) optional.
+  Confirm that an external-only build excludes the vendored graph. Preserve local
+  patches, license and notice files before retiring any source.
 
 Result: QMD subsystem goes from 3 lib + 2 bin → 1 lib (`litho-qmd`) + 2 bin.
 
@@ -110,8 +125,8 @@ Result: QMD subsystem goes from 3 lib + 2 bin → 1 lib (`litho-qmd`) + 2 bin.
   `pulldown-cmark`. Pick one to reduce dependency surface.
 
 ### LLM Client Simplification
-The project maintains ~2,600 LOC of hand-rolled HTTP client code across `providers.rs`
-(1,009 LOC), `ollama_native.rs` (1,097 LOC), `codex_provider.rs` (579 LOC).
+Review HTTP clients in `providers.rs` and `ollama_native.rs` separately from the
+subprocess adapter in `codex_provider.rs`.
 
 - [ ] **Evaluate `async-openai` v0.34** — covers Chat, Responses API, Embeddings with
   built-in exponential backoff retry on 429s. Works with Ollama via `OPENAI_BASE_URL`.
@@ -215,7 +230,7 @@ The QMD pipeline currently shells out to external embedding models. `fastembed-r
 - [ ] PostgreSQL 18 migration: `scripts/postgres18-bootstrap.ps1` exists, needs testing
 - [ ] Multi-repo orchestration: generate docs across workspace + submodules
 - [ ] Gemma3 function calling / coordinator support (blocked on ollama-rs upstream)
-- [ ] Two-stage LLM reviewer loop (primary model + reviewer with bounded retries)
+- [x] Add the optional [review loop with bounded retries](crates/litho-generator/src/generator/compose/mod.rs).
 - [ ] Template-constrained streaming JSON fitter for partial/malformed responses
 - [ ] Redis caching layer (PostgreSQL is primary store)
 
@@ -287,7 +302,7 @@ The QMD pipeline currently shells out to external embedding models. `fastembed-r
 - [x] TODO.md reconciled against repo state
 
 ### Sessions 42-54
-- [x] Build scope rationalization, codex-rs decoupled from default surfaces
+- [x] Narrow the pre-push suite. The default CLI still links the embedded Codex library.
 - [x] Quality gate with regression detection and enforcement
 - [x] 6-dimension quality scoring framework
 - [x] Content validator (completeness, accuracy, freshness, grounding)
@@ -315,9 +330,9 @@ The QMD pipeline currently shells out to external embedding models. `fastembed-r
 | Item | Count | Location |
 |------|-------|----------|
 | Litho crates | 11 | `crates/litho-*/` |
-| External codex-rs crates | 52 | `external/codex-rs/` |
+| Vendored workspace packages at the CI baseline | 66 | `external/codex-rs/` |
 | Shipping binaries | 5 | litho, litho-generator, litho-book, litho-qmd-cli, litho-qmd-mcp |
-| Tests (litho crates) | 540 | litho-core + litho-extract + litho-generator + litho-cli |
+| Pre-push tests at the CI baseline | 540 | litho-core + litho-extract + litho-generator |
 | Repo visibility | PUBLIC | https://github.com/David-Martel/litho-workspace |
 
 ## Performance Baseline (david-t-martel, Gemma3 12B-IT-QAT, 2026-02-27)

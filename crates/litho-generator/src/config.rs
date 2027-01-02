@@ -202,9 +202,9 @@ pub struct LLMConfig {
     #[serde(default)]
     pub codex_binary_path: Option<String>,
 
-    /// Enable codex-rs as the tertiary fallback when both `model_efficient` and
-    /// `model_powerful` fail. Defaults to `true`.
-    #[serde(default = "default_codex_as_fallback")]
+    /// Per-run consent to send prompts to Codex after primary provider failure.
+    /// A scanned project must never grant this permission via litho.toml.
+    #[serde(skip)]
     pub codex_as_fallback: bool,
 
     /// Context window size (tokens) for models that support explicit `num_ctx`.
@@ -834,10 +834,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_codex_as_fallback() -> bool {
-    true
-}
-
 impl Config {
     /// Load configuration from file
     pub fn from_file(path: &PathBuf) -> Result<Self> {
@@ -1212,7 +1208,7 @@ impl Default for LLMConfig {
                 .ok()
                 .or_else(|| std::env::var("CODEX_BIN").ok())
                 .filter(|s| !s.is_empty()),
-            codex_as_fallback: true,
+            codex_as_fallback: false,
             context_window: std::env::var("LITHO_CONTEXT_WINDOW")
                 .ok()
                 .and_then(|s| s.parse::<u32>().ok())
