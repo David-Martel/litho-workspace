@@ -13,6 +13,8 @@ use crate::{
 mod agent_builder;
 pub mod chat_types;
 pub mod codex_provider;
+#[cfg(test)]
+mod fallback_tests;
 mod ollama_extractor;
 pub mod ollama_native;
 pub mod providers;
@@ -159,23 +161,6 @@ impl LLMClient {
                         .await
                     }
                     None => {
-                        // All primary models exhausted — attempt the CodexRs tertiary
-                        // fallback when it is enabled in config.
-                        if llm_config.codex_as_fallback {
-                            eprintln!(
-                                "[CodexRs] Primary models exhausted ({}). Attempting codex-rs tertiary fallback...",
-                                e
-                            );
-                            if let Ok(result) = Box::pin(self.try_codex_fallback::<T>(
-                                system_prompt,
-                                user_prompt,
-                                Some(&befitting_model),
-                            ))
-                            .await
-                            {
-                                return Ok(result);
-                            }
-                        }
                         let msg = self.config.target_language.msg_ai_service_error()
                             .replacen("{}", &llm_config.retry_attempts.to_string(), 1)
                             .replacen("{}", &e.to_string(), 1);
@@ -194,6 +179,38 @@ impl LLMClient {
     /// should use this method to pass the resolved primary and fallback models directly,
     /// bypassing the internal `evaluate_befitting_model` size heuristic.
     pub async fn extract_with_models<T>(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        primary_model: String,
+        fallback_model: Option<String>,
+    ) -> Result<T>
+    where
+        T: JsonSchema + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
+    {
+        // Cross providers at most once, after local retries, with the original prompt.
+        // Retry prompts can contain diagnostics from the previous provider.
+        let result = self
+            .extract_from_provider(system_prompt, user_prompt, primary_model, fallback_model)
+            .await;
+        match result {
+            Ok(value) => Ok(value),
+            Err(primary) => {
+                let Some(client) = codex_fallback(&self.config).map_err(|err| {
+                    anyhow::anyhow!("{primary} | codex fallback unavailable: {err}")
+                })?
+                else {
+                    return Err(primary);
+                };
+                client
+                    .extract(system_prompt, user_prompt)
+                    .await
+                    .map_err(|err| anyhow::anyhow!("{primary} | codex fallback failed: {err}"))
+            }
+        }
+    }
+
+    async fn extract_from_provider<T>(
         &self,
         system_prompt: &str,
         user_prompt: &str,
@@ -241,23 +258,6 @@ Please fix the issue and regenerate valid output.",
                         }
                     }
 
-                    if self.config.llm.codex_as_fallback {
-                        match self
-                            .try_codex_fallback::<T>(
-                                system_prompt,
-                                user_prompt,
-                                Some(&primary_model),
-                            )
-                            .await
-                        {
-                            Ok(result) => return Ok(result),
-                            Err(codex_err) => {
-                                aggregated
-                                    .push_str(&format!(" | codex fallback failed: {}", codex_err));
-                            }
-                        }
-                    }
-
                     return Err(anyhow::anyhow!(aggregated));
                 }
             }
@@ -295,10 +295,8 @@ Please fix the issue and regenerate valid output.",
         {
             Ok(reply) => Ok(reply),
             Err(err) => {
-                if self.config.llm.codex_as_fallback
-                    && let Ok(reply) = self
-                        .try_codex_prompt_fallback(system_prompt, user_prompt, Some(model))
-                        .await
+                if let Ok(Some(client)) = codex_fallback(&self.config)
+                    && let Ok(reply) = client.prompt(system_prompt, user_prompt).await
                 {
                     return Ok(reply);
                 }
@@ -329,49 +327,6 @@ Please fix the issue and regenerate valid output.",
             .prompt_with_react_with_model(model, system_prompt, user_prompt, react_config)
             .await?;
         Ok(response.content)
-    }
-
-    /// Attempt extraction via the local codex-rs binary as a last resort.
-    ///
-    /// Returns `Ok(T)` on success; any error is propagated to the caller so it
-    /// can decide whether to surface the original primary-model error instead.
-    async fn try_codex_fallback<T>(
-        &self,
-        system_prompt: &str,
-        user_prompt: &str,
-        model: Option<&str>,
-    ) -> Result<T>
-    where
-        T: JsonSchema + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
-    {
-        let llm_config = &self.config.llm;
-        let client = CodexRsClient::new(
-            llm_config.codex_binary_path.as_deref(),
-            Some(llm_config.timeout_seconds),
-            Some(llm_config.model_powerful.clone()),
-            Some(self.config.project_path.clone()),
-        )?;
-        client
-            .extract_with_model::<T>(system_prompt, user_prompt, model)
-            .await
-    }
-
-    async fn try_codex_prompt_fallback(
-        &self,
-        system_prompt: &str,
-        user_prompt: &str,
-        model: Option<&str>,
-    ) -> Result<String> {
-        let llm_config = &self.config.llm;
-        let client = CodexRsClient::new(
-            llm_config.codex_binary_path.as_deref(),
-            Some(llm_config.timeout_seconds),
-            Some(llm_config.model_powerful.clone()),
-            Some(self.config.project_path.clone()),
-        )?;
-        client
-            .prompt_with_model(system_prompt, user_prompt, model)
-            .await
     }
 
     /// Intelligent dialogue method (using default ReAct configuration).
@@ -433,10 +388,8 @@ Please fix the issue and regenerate valid output.",
         let response = match response_result {
             Ok(response) => response,
             Err(err) => {
-                if self.config.llm.codex_as_fallback
-                    && let Ok(reply) = self
-                        .try_codex_prompt_fallback(system_prompt, user_prompt, Some(model))
-                        .await
+                if let Ok(Some(client)) = codex_fallback(&self.config)
+                    && let Ok(reply) = client.prompt(system_prompt, user_prompt).await
                 {
                     return Ok(ReActResponse::success(reply, 1));
                 }
@@ -526,4 +479,19 @@ Please fix the issue and regenerate valid output.",
         self.prompt_without_react_with_model(&model, system_prompt, user_prompt)
             .await
     }
+}
+
+/// Resolve a separate client only after the operator has allowed cross-provider fallback.
+fn codex_fallback(config: &Config) -> Result<Option<CodexRsClient>> {
+    let llm = &config.llm;
+    if !llm.codex_as_fallback || llm.provider == LLMProvider::CodexRs {
+        return Ok(None);
+    }
+    CodexRsClient::new(
+        llm.codex_binary_path.as_deref(),
+        Some(llm.timeout_seconds),
+        litho_core::LithoEnv::codex_model(),
+        Some(config.project_path.clone()),
+    )
+    .map(Some)
 }

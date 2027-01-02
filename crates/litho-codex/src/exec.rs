@@ -2,17 +2,17 @@ use crate::prompts;
 use crate::provider::{DocGenerator, DocumentSection};
 use anyhow::Context;
 use async_trait::async_trait;
+use litho_core::codex_exec::{self as cli_transport, CodexExec};
 use litho_core::env::LithoEnv;
 use litho_core::types::ExtractedCodebase;
-use std::env;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 /// A [`DocGenerator`] that delegates to the `codex exec` CLI tool.
 pub struct CodexExecGenerator {
     /// Codex model identifier (e.g. `"o3"`, `"o4-mini"`).
     pub model: String,
-    /// Sandbox policy passed to `codex exec -s`.
+    /// Only read-only sessions are supported for documentation requests.
     pub sandbox: String,
     /// Optional override for the `codex` binary path.
     pub binary_path: Option<PathBuf>,
@@ -30,45 +30,25 @@ impl Default for CodexExecGenerator {
 
 impl CodexExecGenerator {
     /// Resolve the `codex` binary path.
-    fn resolve_binary(&self) -> PathBuf {
-        if let Some(ref path) = self.binary_path {
-            return path.clone();
-        }
-
-        if let Some(env_path) = LithoEnv::codex_bin() {
-            return env_path;
-        }
-
-        // Check current directory
-        if Path::new("codex.exe").exists() {
-            return PathBuf::from("codex.exe");
-        }
-
-        // Check executable directory
-        if let Ok(current_exe) = env::current_exe()
-            && let Some(parent) = current_exe.parent()
-        {
-            let local_codex = parent.join("codex.exe");
-            if local_codex.exists() {
-                return local_codex;
-            }
-        }
-
-        PathBuf::from("codex")
+    fn resolve_binary(&self) -> anyhow::Result<PathBuf> {
+        self.binary_path
+            .clone()
+            .map_or_else(cli_transport::resolve_binary, Ok)
     }
 }
 
 #[async_trait]
 impl DocGenerator for CodexExecGenerator {
     async fn validate_readiness(&self) -> anyhow::Result<()> {
-        let bin = self.resolve_binary();
-        let output = Command::new(&bin).arg("--version").output().map_err(|e| {
-            anyhow::anyhow!(
-                "codex binary not found or not executable at {:?}: {}",
-                bin,
-                e
-            )
-        })?;
+        let bin = self.resolve_binary()?;
+        let mut command = cli_transport::native_command(&bin)?;
+        let output = tokio::time::timeout(
+            Duration::from_secs(10),
+            command.kill_on_drop(true).arg("--version").output(),
+        )
+        .await
+        .context("codex --version timed out")?
+        .with_context(|| format!("codex binary not found or not executable at {bin:?}"))?;
 
         if !output.status.success() {
             anyhow::bail!("codex --version failed with exit {}", output.status);
@@ -83,38 +63,23 @@ impl DocGenerator for CodexExecGenerator {
         project_path: &Path,
         output_path: &Path,
     ) -> anyhow::Result<Vec<DocumentSection>> {
-        let bin = self.resolve_binary();
+        anyhow::ensure!(
+            self.sandbox == "read-only",
+            "codex exec requires a read-only sandbox"
+        );
+        let bin = self.resolve_binary()?;
         let prompt = prompts::build_prompt_with_optional_qmd(extracted, "full", project_path);
-        let output_file = output_path.join("codex-output.md");
-
-        let mut cmd = Command::new(bin);
-        cmd.arg("exec")
-            .arg("--full-auto")
-            .arg("-C")
-            .arg(project_path)
-            .arg("-s")
-            .arg(&self.sandbox)
-            .arg("-o")
-            .arg(&output_file);
-
-        if !self.model.is_empty() {
-            cmd.arg("-m").arg(&self.model);
-        }
-
-        cmd.arg(&prompt);
-
-        let output = cmd
-            .output()
-            .map_err(|e| anyhow::anyhow!("failed to launch codex process: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("codex exec failed (exit {}): {stderr}", output.status);
-        }
-
-        // Prefer the dedicated output file; fall back to stdout.
-        let content = std::fs::read_to_string(&output_file)
-            .unwrap_or_else(|_| String::from_utf8_lossy(&output.stdout).into_owned());
+        let request = CodexExec {
+            binary: &bin,
+            working_dir: Some(project_path),
+            model: Some(&self.model),
+            skip_git_repo_check: false,
+            timeout: Duration::from_secs(120),
+        };
+        let content = request.run(&prompt, None).await?;
+        tokio::fs::write(output_path.join("codex-output.md"), &content)
+            .await
+            .context("saving Codex documentation")?;
 
         Ok(vec![documentation_section(content)])
     }
