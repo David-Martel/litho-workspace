@@ -194,11 +194,27 @@ Commands:
 | `--model-powerful <MODEL>` | Quality model for complex generation tasks |
 | `--llm-api-base-url <URL>` | LLM API base URL (e.g. `http://localhost:11434/v1`) |
 | `--llm-api-key <KEY>` | API key |
-| `--llm-provider <PROVIDER>` | Provider: `openai`, `mistral`, `openrouter`, `anthropic`, `deepseek` |
+| `--llm-provider <PROVIDER>` | Provider such as `ollama`, `openai`, `mistral`, `openrouter`, `anthropic` or `deepseek` |
 | `--max-tokens <N>` | Max tokens per response |
 | `--temperature <T>` | Sampling temperature |
 | `--max-parallels <N>` | Max concurrent LLM requests |
 | `--target-language <LANG>` | Output language: `en`, `zh`, `ja`, `ko`, `de`, `fr`, `ru`, `vi` |
+
+#### Concurrent Ollama composition
+
+For an Ollama server with capacity for two simultaneous requests, set
+`ollama_max_in_flight = 2` under `[llm]` in `litho.toml` and use
+`--max-parallels 2` or higher. This also limits other native Ollama requests.
+When starting from built-in defaults, `LITHO_OLLAMA_MAX_IN_FLIGHT` sets the same
+option. Set it to 1 to serialize composition on memory-constrained hosts.
+
+The [composer](crates/litho-generator/src/generator/compose/mod.rs) can overlap
+Overview, Architecture and Workflow up to the smaller configured limit.
+These three editors run sequentially by default and for other providers.
+Incremental runs schedule only affected editors. Tree updates and review wait
+for the selected editors to finish. The separate `litho generate` command uses
+Codex. Run the [scheduling tests](crates/litho-generator/src/generator/compose/scheduling.rs)
+with `cargo test -p litho-generator --lib generator::compose::scheduling`.
 
 #### `benchmark-optimize`
 
