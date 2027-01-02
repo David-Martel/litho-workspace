@@ -32,6 +32,11 @@ impl ChangeSet {
             && self.removed_files.is_empty()
     }
 
+    /// Skip generation only when no rebuild is required and no files changed.
+    pub fn can_skip_generation(&self) -> bool {
+        !self.full_rebuild_needed && self.is_empty()
+    }
+
     /// Total number of changed files (modified + added + removed).
     pub fn total_changes(&self) -> usize {
         self.changed_files.len() + self.added_files.len() + self.removed_files.len()
@@ -72,9 +77,9 @@ pub async fn detect_changes(
     manifest: &DocumentationManifest,
 ) -> Result<ChangeSet> {
     let git_commit = match &manifest.git_commit {
-        Some(commit) => commit.clone(),
-        None => {
-            // No previous commit recorded — full rebuild needed
+        Some(commit) if !commit.trim().is_empty() => commit,
+        _ => {
+            // Git interprets an empty left side of ..HEAD as HEAD itself.
             return Ok(ChangeSet {
                 changed_files: Vec::new(),
                 added_files: Vec::new(),
@@ -687,4 +692,6 @@ mod tests {
         );
         assert!(cs.affected_agents.is_empty());
     }
+
+    mod skip_generation;
 }
