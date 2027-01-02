@@ -25,6 +25,8 @@ use litho_qmd_storage::{AutoQmdStore, QmdBackendKind};
 use std::path::PathBuf;
 use std::process::Stdio;
 
+mod generated_files;
+
 type AppQmdService = QmdService<AutoQmdStore, AdaptiveLlmEngine>;
 
 // ---------------------------------------------------------------------------
@@ -363,6 +365,15 @@ async fn cmd_generate(args: GenerateArgs) -> anyhow::Result<()> {
         .canonicalize()
         .with_context(|| format!("project path does not exist: {}", args.path.display()))?;
 
+    eprintln!("Extracting project: {}", project_path.display());
+    let extracted = litho_extract::extract(&project_path)
+        .with_context(|| format!("extraction failed for {}", project_path.display()))?;
+    anyhow::ensure!(
+        !extracted.files.is_empty(),
+        "no readable source files found in {}",
+        project_path.display()
+    );
+
     // Ensure output directory exists.
     std::fs::create_dir_all(&args.output).with_context(|| {
         format!(
@@ -376,13 +387,10 @@ async fn cmd_generate(args: GenerateArgs) -> anyhow::Result<()> {
         .canonicalize()
         .with_context(|| format!("output path is invalid: {}", args.output.display()))?;
 
-    eprintln!("Extracting project: {}", project_path.display());
-    let extracted = litho_extract::extract(&project_path)
-        .with_context(|| format!("extraction failed for {}", project_path.display()))?;
-
     eprintln!(
         "Extracted {} file(s), {} LOC",
-        extracted.statistics.total_files, extracted.statistics.total_loc
+        extracted.files.len(),
+        extracted.statistics.total_loc
     );
 
     let generator: Box<dyn litho_codex::provider::DocGenerator> = match args.provider {
@@ -412,6 +420,7 @@ async fn cmd_generate(args: GenerateArgs) -> anyhow::Result<()> {
         .await
         .context("doc generation failed")?;
 
+    generated_files::verify(&output_path, &sections)?;
     for section in &sections {
         eprintln!("  wrote: {} ({})", section.filename, section.title);
     }
