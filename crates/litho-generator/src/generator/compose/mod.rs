@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::config::{LLMConfig, LLMProvider};
 use crate::generator::compose::agents::architecture_editor::ArchitectureEditor;
 use crate::generator::compose::agents::boundary_editor::BoundaryEditor;
 use crate::generator::compose::agents::database_editor::DatabaseEditor;
@@ -13,10 +14,61 @@ use crate::generator::preprocess::memory::{MemoryScope, ScopedKeys};
 use crate::generator::step_forward_agent::StepForwardAgent;
 use crate::types::code::{CodeInsight, CodePurpose};
 use anyhow::Result;
+use futures::{StreamExt, TryStreamExt, stream};
 
 mod agents;
 pub mod memory;
+#[cfg(test)]
+mod scheduling;
 pub mod types;
+
+async fn run_sections<F>(
+    llm: &LLMConfig,
+    affected: Option<&HashSet<String>>,
+    jobs: [(&str, F); 3],
+) -> Result<()>
+where
+    F: Future<Output = Result<String>>,
+{
+    let limit = if llm.provider == LLMProvider::Ollama {
+        llm.ollama_max_in_flight
+            .unwrap_or(1)
+            .min(llm.max_parallels)
+            .clamp(1, jobs.len())
+    } else {
+        1
+    };
+    let selected = jobs.into_iter().filter_map(|(name, job)| {
+        if affected.is_some_and(|names| !names.contains(name)) {
+            println!("   Skipping {name} editor (not affected)");
+            return None;
+        }
+        Some(job)
+    });
+    stream::iter(selected)
+        .buffer_unordered(limit)
+        .map_ok(drop)
+        .try_collect()
+        .await
+}
+
+// These editors read earlier stages and write distinct documentation keys.
+// Complete them before touching the document tree or starting the review pass.
+async fn compose_sections(
+    context: &GeneratorContext,
+    affected: Option<&HashSet<String>>,
+) -> Result<()> {
+    run_sections(
+        &context.config.llm,
+        affected,
+        [
+            ("Overview", OverviewEditor.execute(context)),
+            ("Architecture", ArchitectureEditor.execute(context)),
+            ("Workflow", WorkflowEditor.execute(context)),
+        ],
+    )
+    .await
+}
 
 /// Documentation composer
 #[derive(Default)]
@@ -30,14 +82,7 @@ impl DocumentationComposer {
             context.config.target_language.display_name()
         );
 
-        let overview_editor = OverviewEditor;
-        overview_editor.execute(context).await?;
-
-        let architecture_editor = ArchitectureEditor;
-        architecture_editor.execute(context).await?;
-
-        let workflow_editor = WorkflowEditor;
-        workflow_editor.execute(context).await?;
+        compose_sections(context, None).await?;
 
         let key_modules_insight_editor = KeyModulesInsightEditor::default();
         key_modules_insight_editor
@@ -87,26 +132,7 @@ impl DocumentationComposer {
 
         let is_affected = |name: &str| affected_agents.contains(name);
 
-        if is_affected("Overview") {
-            let overview_editor = OverviewEditor;
-            overview_editor.execute(context).await?;
-        } else {
-            println!("   Skipping Overview editor (not affected)");
-        }
-
-        if is_affected("Architecture") {
-            let architecture_editor = ArchitectureEditor;
-            architecture_editor.execute(context).await?;
-        } else {
-            println!("   Skipping Architecture editor (not affected)");
-        }
-
-        if is_affected("Workflow") {
-            let workflow_editor = WorkflowEditor;
-            workflow_editor.execute(context).await?;
-        } else {
-            println!("   Skipping Workflow editor (not affected)");
-        }
+        compose_sections(context, Some(affected_agents)).await?;
 
         if is_affected("KeyModulesInsight") {
             let key_modules_insight_editor = KeyModulesInsightEditor::default();
