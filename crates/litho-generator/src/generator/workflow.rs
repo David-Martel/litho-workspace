@@ -256,7 +256,7 @@ pub async fn launch(c: &Config) -> Result<()> {
 /// - No manifest exists (first run)
 /// - The manifest exists but is unreadable/corrupt
 /// - More than 30% of tracked files changed
-/// - The manifest's recorded commit no longer exists in the git history
+/// - The manifest has no recorded commit or Git cannot find it
 pub async fn launch_incremental(c: &Config) -> Result<()> {
     let overall_start = Instant::now();
 
@@ -281,16 +281,20 @@ pub async fn launch_incremental(c: &Config) -> Result<()> {
     // Detect changes
     let changeset = change_detector::detect_changes(&c.project_path, &manifest).await?;
 
-    if changeset.is_empty() {
+    if changeset.can_skip_generation() {
         println!("✅ No changes detected since last generation. Documentation is up to date.");
         return Ok(());
     }
 
     if changeset.full_rebuild_needed {
-        println!(
-            "📋 {} files changed (>30% threshold), running full generation...",
-            changeset.total_changes()
-        );
+        if changeset.is_empty() {
+            println!("📋 No usable manifest commit. Running full generation...");
+        } else {
+            println!(
+                "📋 {} files changed (>30% threshold), running full generation...",
+                changeset.total_changes()
+            );
+        }
         return launch(c).await;
     }
 
