@@ -27,7 +27,7 @@ name = "quality_benchmarks"
 harness = false
 
 [dependencies]
-litho-core = { workspace = true }
+litho-core = { workspace = true, features = ["codex-exec"] }
 litho-extract = { workspace = true }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { workspace = true }

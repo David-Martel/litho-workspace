@@ -135,6 +135,20 @@ Commands:
 | `--output <DIR>` | `./litho-docs/` | Output directory for generated docs |
 | `--model <MODEL>` | provider default | Model identifier (e.g. `o3`, `o4-mini`) |
 
+To use the installed CLI, run `litho generate . --provider codex-exec` in
+a Git repository. Sign in to Codex first. Set `CODEX_BINARY_PATH` to a native
+executable if discovery fails. On Windows the [shared adapter](crates/litho-core/src/codex_exec.rs)
+looks for the native binary in the npm installation on PATH.
+
+The [CLI provider](crates/litho-codex/src/exec.rs) and
+[generator fallback](crates/litho-generator/src/llm/client/codex_provider.rs)
+send prompts over stdin to an ephemeral, read-only [Codex session](https://developers.openai.com/codex/noninteractive/).
+Litho reads a fresh final-message file after a successful exit and writes the documentation
+itself. The CLI provider allows 120 seconds. The generator uses its configured timeout.
+Codex CLI 0.180.0 rejects `--full-auto` and `-q`. Neither flag is needed here.
+Run `cargo test --locked -p litho-core --features codex-exec --lib codex_exec`
+to check the transport offline. The embedded provider still uses the vendored library.
+
 #### `litho search|query|vsearch <QUERY>`
 
 | Flag | Default | Description |
