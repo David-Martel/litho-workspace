@@ -48,6 +48,8 @@ fn first_packet(mode: &str, bootstrap: bool) -> std::io::Result<([u8; 8], usize)
         };
 
         drop(listener);
+        // Windows inherits nonblocking mode from the listener.
+        socket.set_nonblocking(false)?;
         socket.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut packet = [0; 8];
         socket.read_exact(&mut packet)?;
