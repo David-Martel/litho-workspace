@@ -6,13 +6,12 @@
 # This file provides workspace-specific overrides:
 #   - sccache defaults: a project-local cache (.cache/sccache/, port 5100). Variables
 #     already set in the environment win, e.g. the CargoTools network cache
-#   - Without sccache (hosted CI, Dependabot) set RUSTC_WRAPPER to an empty string
+#   - CargoTools or RUSTC_WRAPPER=sccache opts in. Dependabot needs plain rustc.
 #   - MSVC link.exe (not lld-link) — lower memory for large binaries
 #   - High codegen-units — many small compilation units reduce per-unit RSS
 #   - Low job count — caps peak memory from parallel rustc instances
 
 [build]
-rustc-wrapper = "sccache"
 jobs = 2  # Cap parallel compile jobs to reduce peak memory
 
 [env]
