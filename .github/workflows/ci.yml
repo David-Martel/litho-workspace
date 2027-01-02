@@ -103,6 +103,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # Dependabot runs Cargo outside the compiler-cache action. Exercise the
+      # workspace config with neither wrapper override on a clean hosted image.
+      - name: Check Cargo resolution without a host wrapper
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          Remove-Item Env:RUSTC_WRAPPER, Env:CARGO_BUILD_RUSTC_WRAPPER -ErrorAction SilentlyContinue
+          cargo tree --locked -p litho-core --depth 0
+
       # Keep CI focused on Litho crates so external codex crates (for example
       # codex-tui) do not block default Litho build/test loops.
       - name: Build Litho crates (debug)

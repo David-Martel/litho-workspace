@@ -8,7 +8,7 @@ compilation cache, memory optimization, and all build scripts.
 | Tool | Version | Purpose |
 |------|---------|---------|
 | Rust (stable) | 1.94+ | Compiler + cargo |
-| sccache | 0.13+ | Compilation cache (zstd-compressed) |
+| sccache (optional) | 0.13+ | Compilation cache (zstd-compressed) |
 | cargo-nextest | 0.9+ | Parallel test runner |
 | lefthook | 2.1+ | Git hooks (pre-commit, pre-push) |
 | PowerShell | 7+ | Build scripts (pwsh) |
@@ -102,8 +102,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Compilation Cache (sccache)
 
-`.cargo/config.toml` names `sccache` as the rustc wrapper and gives it defaults
-for a machine that sets nothing: a project-local cache.
+Cargo uses plain rustc unless the host selects a wrapper. Use CargoTools or set
+`RUSTC_WRAPPER=sccache` for a build. [Cargo configuration](.cargo/config.toml)
+supplies these defaults when the host has no cache settings.
 
 | Setting | Default |
 |---------|---------|
@@ -121,17 +122,15 @@ stored in this repository.
 
 ### Where there is no sccache
 
-Set `RUSTC_WRAPPER` to an empty string. The workflows do this on GitHub-hosted
+Dependabot can run Cargo directly without installing a wrapper. To disable a
+host wrapper, set `RUSTC_WRAPPER` to an empty string. CI does this on GitHub-hosted
 runners through [`.github/actions/compiler-cache`](.github/actions/compiler-cache/action.yml).
 On a self-hosted runner the same step keeps sccache, takes its settings from the
 runner's environment (through CargoTools when it is installed) and fails if
 `sccache` is missing. No self-hosted runner is attached to this public
 repository.
 
-Dependabot cannot set the variable, so its cargo update jobs fail while the
-config names the wrapper.
-
-### How it works
+### How cached builds work
 
 1. Cargo invokes `sccache` as `rustc-wrapper` for every compilation unit
 2. sccache hashes the inputs (source, flags, deps) and checks the cache
@@ -252,7 +251,7 @@ pwsh scripts/build-tiered.ps1 -IncludeCodexTui
 ## CargoTools PowerShell Module
 
 The [CargoTools](file:///C:/Users/david/Documents/PowerShell/Modules/CargoTools/)
-module (v0.8.0) wraps cargo with sccache management, preflight checks, and
+module wraps cargo with sccache management, preflight checks, and
 LLM-friendly JSON output.
 
 ```powershell

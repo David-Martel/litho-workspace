@@ -1,8 +1,6 @@
 # Chooses the compiler cache for the job, after checkout and toolchain setup.
-# .cargo/config.toml names sccache as the rustc wrapper. A GitHub-hosted runner
-# has no sccache and cannot reach the fleet's LAN cache, so the wrapper is turned
-# off there. A self-hosted runner keeps sccache with the settings from its own
-# environment; no endpoint or credential belongs in this repository.
+# Hosted runners use plain rustc. Self-hosted runners opt into their own
+# sccache configuration. Keep endpoints and credentials outside this repository.
 name: Select compiler cache
 description: Build without sccache on hosted runners; use the runner's sccache elsewhere.
 runs:
@@ -35,7 +33,7 @@ runs:
           }
         }
         if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
-          throw "A self-hosted runner needs sccache on PATH; .cargo/config.toml names it as the rustc wrapper."
+          throw "A self-hosted runner needs sccache on PATH for the compiler-cache action."
         }
         "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
         Write-Host "Compiler cache: sccache, settings from the runner environment"
