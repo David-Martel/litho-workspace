@@ -92,7 +92,7 @@ Always check TODO.md before starting new work to stay aligned with priorities.
 ### Prerequisites
 
 - Rust stable 1.94+ (edition 2024, resolver 3)
-- sccache 0.13+, cargo-nextest, lefthook (pre-commit/pre-push hooks)
+- Optional sccache 0.13+, cargo-nextest, lefthook (pre-commit/pre-push hooks)
 - MSVC Build Tools (linker + tree-sitter C compilation)
 - Optional: PostgreSQL 18 (for QMD postgres backend), Ollama (for doc generation)
 
@@ -103,7 +103,7 @@ codegen-units strategy, CargoTools module, and OOM troubleshooting.
 
 | Setting | Value | Location |
 |---------|-------|----------|
-| sccache | Default: project-local `.cache/sccache/`, port 5100; an `SCCACHE_*` variable already set wins | `.cargo/config.toml` |
+| sccache | Opt in with CargoTools or `RUSTC_WRAPPER=sccache`. Host settings override `.cache/sccache/` and port 5100 | `.cargo/config.toml` |
 | Linker | MSVC link.exe (not lld-link) | `.cargo/config.toml` |
 | codegen-units | 512 (dev/test), 16 (release) | `.cargo/config.toml` |
 | Debug info (deps) | line-tables-only | `.cargo/config.toml` |
@@ -218,7 +218,7 @@ Lefthook hooks:
 ## Gotchas
 
 - `external/codex-rs/` is NOT a git submodule — tracked as regular files with local mods
-- sccache defaults to **port 5100** and a project-local cache; `SCCACHE_*` variables in the environment (CargoTools network cache) take precedence. Hosted CI builds without sccache
+- Keep the workspace wrapper optional for Dependabot. Hosted CI uses plain rustc. CargoTools supplies the fleet cache settings.
 - If sccache fails, bypass with `RUSTC_WRAPPER=""` (loses cache)
 - Tree-sitter C compilation requires MSVC clang-cl on Windows
 - rig-core was removed in Session 49 — all LLM calls go through direct reqwest HTTP
