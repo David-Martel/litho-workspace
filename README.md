@@ -188,7 +188,10 @@ to check the transport offline. The embedded provider still uses the vendored li
 
 #### `litho status [PATH]` / `litho validate <PATH>`
 
-No additional flags. Shows manifest metadata or validates file references.
+Status shows manifest metadata. Validate checks backtick-quoted paths such as `src/lib.rs`
+against the project root. A line suffix such as `src/lib.rs:5` is one-based. Pass
+`--strict` to require at least one file reference and fail on broken references.
+Default validation remains informational.
 
 ---
 
