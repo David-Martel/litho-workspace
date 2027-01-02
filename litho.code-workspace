@@ -1,0 +1,9 @@
+{
+    "folders": [{ "path": "." }],
+    "settings": {
+        "rust-analyzer.check.command": "clippy",
+        "rust-analyzer.check.workspace": false,
+        "rust-analyzer.check.allTargets": true,
+        "rust-analyzer.check.extraArgs": ["--locked", "--no-deps", "--", "-D", "warnings"]
+    }
+}

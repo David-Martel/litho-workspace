@@ -106,6 +106,33 @@ async fn acquire_in_flight_prompt_lock(coalesce_key: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
+/// Read the original text both before and after waiting for an in-flight prompt.
+///
+/// Text routes store a string. Serializing a decoded JSON value again would
+/// quote Markdown and turn line breaks into literal escape sequences.
+async fn cached_text(
+    context: &GeneratorContext,
+    cache_scope: &str,
+    prompt_key: &str,
+    log_tag: &str,
+) -> Result<Option<String>> {
+    let reply = context
+        .cache_manager
+        .read()
+        .await
+        .get::<String>(cache_scope, prompt_key)
+        .await?;
+    if reply.is_some() {
+        let msg = context
+            .config
+            .target_language
+            .msg_cache_hit()
+            .replace("{}", log_tag);
+        println!("{msg}");
+    }
+    Ok(reply)
+}
+
 // ---------------------------------------------------------------------------
 // Preference-aware executor functions (primary entry points from the trait)
 // ---------------------------------------------------------------------------
@@ -128,39 +155,15 @@ pub async fn prompt_with_preference(
     );
     let signature = llm_cache_signature(&context.config.llm, Some(&primary_model), None);
     let prompt_key = format!("{}|{}|reply-prompt|{}", prompt_sys, prompt_user, signature);
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let lock_key = coalesce_prompt_key(cache_scope, &prompt_key);
     let lock = acquire_in_flight_prompt_lock(&lock_key).await;
     let _guard = lock.lock().await;
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let msg = context
@@ -212,39 +215,15 @@ pub async fn prompt_with_tools_with_preference(
         "{}|{}|reply-prompt+tool|{}",
         prompt_sys, prompt_user, signature
     );
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let lock_key = coalesce_prompt_key(cache_scope, &prompt_key);
     let lock = acquire_in_flight_prompt_lock(&lock_key).await;
     let _guard = lock.lock().await;
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let msg = context
@@ -381,39 +360,15 @@ pub async fn prompt(context: &GeneratorContext, params: AgentExecuteParams) -> R
 
     let signature = llm_cache_signature(&context.config.llm, None, None);
     let prompt_key = format!("{}|{}|reply-prompt|{}", prompt_sys, prompt_user, signature);
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let lock_key = coalesce_prompt_key(cache_scope, &prompt_key);
     let lock = acquire_in_flight_prompt_lock(&lock_key).await;
     let _guard = lock.lock().await;
-    if let Some(cached_reply) = context
-        .cache_manager
-        .read()
-        .await
-        .get::<serde_json::Value>(cache_scope, &prompt_key)
-        .await?
-    {
-        let msg = context
-            .config
-            .target_language
-            .msg_cache_hit()
-            .replace("{}", log_tag);
-        println!("{}", msg);
-        return Ok(cached_reply.to_string());
+    if let Some(reply) = cached_text(context, cache_scope, &prompt_key, log_tag).await? {
+        return Ok(reply);
     }
 
     let msg = context
@@ -547,3 +502,6 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+
+#[cfg(test)]
+mod text_cache;
