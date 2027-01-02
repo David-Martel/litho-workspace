@@ -1,6 +1,6 @@
 # Lefthook pre-commit hooks for litho-workspace
-# Install: lefthook install
-# Skip:    LEFTHOOK=0 git commit ...
+# Shared Git Guard hooks run Lefthook automatically. See BUILD.md for the doctor check.
+# Only run lefthook install locally when core.hooksPath is unset and hooks are unmanaged.
 
 pre-commit:
   parallel: false
