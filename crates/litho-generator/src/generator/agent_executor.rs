@@ -66,7 +66,7 @@ fn llm_cache_signature(
     primary_model: Option<&str>,
     fallback_model: Option<&str>,
 ) -> String {
-    format!(
+    let mut signature = format!(
         concat!(
             "provider={:?};base={};effective={};fallback={};",
             "efficient={};powerful={};ctx={};max_tokens={};temp={:?};",
@@ -89,7 +89,12 @@ fn llm_cache_signature(
         llm.ollama_repeat_last_n,
         llm.ollama_tfs_z,
         llm.ollama_seed
-    )
+    );
+    // A permissive lookup can resolve a different model under the requested name.
+    if llm.ollama_strict_model_selection && llm.provider == crate::config::LLMProvider::Ollama {
+        signature.push_str("strict_ollama=true;");
+    }
+    signature
 }
 
 fn coalesce_prompt_key(cache_scope: &str, prompt_key: &str) -> String {
@@ -478,6 +483,30 @@ where
 mod tests {
     use super::llm_cache_signature;
     use crate::config::LLMConfig;
+
+    // Protects: a strict Ollama request cannot reuse a permissive family substitution.
+    // Detects: omitting strictness from cache identity or invalidating legacy non-strict keys.
+    // Needs: two configurations differing only in model selection policy.
+    // Breadcrumb: crates/litho-generator/src/generator/agent_executor.rs, llm_cache_signature
+    #[test]
+    fn strict_selection_partitions_ollama_cache() {
+        use crate::config::LLMProvider;
+        let mut cfg = LLMConfig {
+            provider: LLMProvider::Ollama,
+            ollama_strict_model_selection: false,
+            ollama_seed: None,
+            ..LLMConfig::default()
+        };
+        let key = |cfg: &LLMConfig| llm_cache_signature(cfg, Some("qwen:14b"), None);
+        let regular = key(&cfg);
+        assert!(regular.ends_with("seed=None;"));
+        cfg.ollama_strict_model_selection = true;
+        assert_eq!(key(&cfg), format!("{regular}strict_ollama=true;"));
+        cfg.provider = LLMProvider::OpenAI;
+        let other = key(&cfg);
+        cfg.ollama_strict_model_selection = false;
+        assert_eq!(key(&cfg), other);
+    }
 
     #[test]
     fn llm_cache_signature_changes_with_effective_model() {

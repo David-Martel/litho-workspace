@@ -8,6 +8,11 @@
 //! * **`num_ctx` control** — set the context window explicitly instead of relying
 //!   on Modelfile defaults (often 2 048).
 //! * **Full Ollama-specific options** (`repeat_penalty`, `num_gpu`, etc.).
+//!
+//! Strict selection requires the complete reference listed by `/api/tags`
+//! (case-insensitive). Include the tag, even for `:latest`. A sibling tag
+//! never satisfies a request. Automatic pulls require an explicit tag and must expose
+//! the requested reference in a fresh inventory before it can be used.
 
 use anyhow::{Context, Result};
 use ollama_rs::{
@@ -214,6 +219,10 @@ impl OllamaNativeClient {
         requested = dedup_preserve_order(requested);
 
         if requested.is_empty() {
+            anyhow::ensure!(
+                !config.ollama_strict_model_selection,
+                "No Ollama model configured and strict model selection is enabled"
+            );
             let local = self.get_local_models(config).await.unwrap_or_default();
             if local.is_empty() {
                 anyhow::bail!(
@@ -421,33 +430,59 @@ impl OllamaNativeClient {
 
     async fn ensure_model_available(&self, requested: &str, config: &LLMConfig) -> Result<String> {
         let requested = requested.trim();
-        let mut local_models = self.get_local_models(config).await.unwrap_or_default();
+        let strict = config.ollama_strict_model_selection;
+        anyhow::ensure!(
+            !strict || !requested.is_empty(),
+            "No Ollama model configured and strict model selection is enabled"
+        );
+        // Only a successful inventory lookup can establish a strict model is missing.
+        let inventory = |models: Result<Vec<String>>| {
+            if strict {
+                models
+            } else {
+                Ok(models.unwrap_or_default())
+            }
+        };
+        let mut local_models = inventory(self.get_local_models(config).await)?;
 
         if requested.is_empty() {
-            if config.ollama_strict_model_selection {
-                anyhow::bail!("No Ollama model configured and strict model selection is enabled");
-            }
             if let Some(best) = choose_best_local_model(&local_models, &[]) {
                 return Ok(best);
             }
             anyhow::bail!("No Ollama model provided and no local models available");
         }
 
-        if let Some(found) = find_matching_local_model(&local_models, requested) {
+        let select = if strict {
+            find_exact_local_model
+        } else {
+            find_matching_local_model
+        };
+        if let Some(found) = select(&local_models, requested) {
             return Ok(found.to_string());
         }
 
         if config.ollama_auto_pull_missing_models {
+            // Pulling an untagged model implicitly selects :latest. A registry
+            // port belongs to the host, so inspect only the final component.
+            if strict {
+                let leaf = requested.rsplit('/').next().unwrap_or_default();
+                anyhow::ensure!(
+                    leaf.split_once(':').is_some_and(|(name, tag)| {
+                        !name.trim().is_empty() && !tag.trim().is_empty() && !tag.contains(':')
+                    }),
+                    "Strict Ollama pulls require an explicit tag for '{requested}'"
+                );
+            }
             eprintln!("📥 Pulling missing Ollama model '{}'", requested);
             self.pull_model(requested).await?;
-            let refreshed = self.refresh_local_models().await.unwrap_or_default();
-            if let Some(found) = find_matching_local_model(&refreshed, requested) {
+            let refreshed = inventory(self.refresh_local_models(strict).await)?;
+            if let Some(found) = select(&refreshed, requested) {
                 return Ok(found.to_string());
             }
             local_models = refreshed;
         }
 
-        if config.ollama_strict_model_selection {
+        if strict {
             anyhow::bail!(
                 "Ollama model '{}' is not available locally (strict model selection enabled)",
                 requested
@@ -530,18 +565,27 @@ impl OllamaNativeClient {
                 return Ok(cache.models.clone());
             }
         }
-        self.refresh_local_models().await
+        self.refresh_local_models(config.ollama_strict_model_selection)
+            .await
     }
 
-    async fn refresh_local_models(&self) -> Result<Vec<String>> {
-        let models = self.fetch_local_models().await?;
+    async fn refresh_local_models(&self, strict: bool) -> Result<Vec<String>> {
+        let (models, complete) = self.fetch_local_models().await?;
+        if !complete {
+            // A partial list may serve permissive discovery but must never enter the shared cache.
+            anyhow::ensure!(
+                !strict,
+                "Invalid Ollama /api/tags entry: expected a nonblank name or model"
+            );
+            return Ok(models);
+        }
         let mut cache = self.local_models_cache.write().await;
         cache.models = models.clone();
         cache.refreshed_at = Some(Instant::now());
         Ok(models)
     }
 
-    async fn fetch_local_models(&self) -> Result<Vec<String>> {
+    async fn fetch_local_models(&self) -> Result<(Vec<String>, bool)> {
         let endpoint = format!("{}/api/tags", self.base_url.trim_end_matches('/'));
         let resp = self
             .http
@@ -562,7 +606,9 @@ impl OllamaNativeClient {
             .context("Failed to decode Ollama /api/tags response")?;
 
         let mut names = Vec::new();
+        let mut complete = true;
         for model in tags.models {
+            let count = names.len();
             if let Some(name) = model.name
                 && !name.trim().is_empty()
             {
@@ -573,8 +619,9 @@ impl OllamaNativeClient {
             {
                 names.push(name);
             }
+            complete &= names.len() > count;
         }
-        Ok(dedup_preserve_order(names))
+        Ok((dedup_preserve_order(names), complete))
     }
 }
 
@@ -584,7 +631,6 @@ impl OllamaNativeClient {
 
 #[derive(Debug, Deserialize)]
 struct OllamaTagsResponse {
-    #[serde(default)]
     models: Vec<OllamaTagModel>,
 }
 
@@ -860,17 +906,21 @@ fn choose_best_local_model(local_models: &[String], preferred: &[String]) -> Opt
     local_models.first().cloned()
 }
 
+fn find_exact_local_model<'a>(local_models: &'a [String], requested: &str) -> Option<&'a str> {
+    local_models
+        .iter()
+        .find(|m| m.eq_ignore_ascii_case(requested))
+        .map(String::as_str)
+}
+
 fn find_matching_local_model<'a>(local_models: &'a [String], requested: &str) -> Option<&'a str> {
     let requested = requested.trim();
     if requested.is_empty() {
         return None;
     }
 
-    if let Some(found) = local_models
-        .iter()
-        .find(|m| m.eq_ignore_ascii_case(requested))
-    {
-        return Some(found.as_str());
+    if let Some(found) = find_exact_local_model(local_models, requested) {
+        return Some(found);
     }
 
     let requested_base = requested.split(':').next().unwrap_or(requested);
@@ -887,6 +937,193 @@ fn find_matching_local_model<'a>(local_models: &'a [String], requested: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strict_config() -> LLMConfig {
+        LLMConfig {
+            api_base_url: "http://127.0.0.1:1".into(),
+            model_efficient: String::new(),
+            model_powerful: String::new(),
+            ollama_required_models: Vec::new(),
+            ollama_strict_model_selection: true,
+            ollama_auto_pull_missing_models: false,
+            ollama_auto_detect_models: true,
+            ollama_warm_models_on_start: false,
+            ..LLMConfig::default()
+        }
+    }
+
+    async fn cached_client(config: &LLMConfig) -> Result<OllamaNativeClient> {
+        let mut client = OllamaNativeClient::from_config(config)?;
+        client.http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()?;
+        *client.local_models_cache.write().await = LocalModelsCache {
+            models: vec!["qwen2.5-coder:7b".into()],
+            refreshed_at: Some(Instant::now()),
+        };
+        Ok(client)
+    }
+
+    // Protects: strict generation and startup use only explicitly configured local models.
+    // Detects: accepting a different tag, an empty configuration or a family-only match.
+    // Needs: an in-memory model inventory. Non-strict resolution is the fallback control.
+    // Breadcrumb: OllamaNativeClient::ensure_model_available and prepare_runtime in this file.
+    #[tokio::test]
+    async fn strict_selection_requires_the_configured_tag() -> Result<()> {
+        let mut config = strict_config();
+        let client = cached_client(&config).await?;
+        let model = "qwen2.5-coder:14b";
+        assert_eq!(
+            client
+                .ensure_model_available(" QWEN2.5-CODER:7B ", &config)
+                .await?,
+            "qwen2.5-coder:7b"
+        );
+        assert!(client.ensure_model_available(model, &config).await.is_err());
+        assert!(
+            client
+                .ensure_model_available("qwen2.5-coder", &config)
+                .await
+                .is_err()
+        );
+        assert!(client.prepare_runtime(&config).await.is_err());
+        config.ollama_required_models.push(model.into());
+        assert!(client.prepare_runtime(&config).await.is_err());
+        config.ollama_strict_model_selection = false;
+        assert_eq!(
+            client.ensure_model_available(model, &config).await?,
+            "qwen2.5-coder:7b"
+        );
+        Ok(())
+    }
+
+    // Drive the real metadata client against a bounded loopback inventory.
+    async fn selection_with_pull(
+        requested: &'static str,
+        initial: &str,
+        refreshed: &str,
+    ) -> Result<(Result<String>, Vec<String>)> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let mut config = strict_config();
+        config.api_base_url = format!("http://{}", listener.local_addr()?);
+        config.ollama_auto_pull_missing_models = true;
+        let client = cached_client(&config).await?;
+        *client.local_models_cache.write().await = LocalModelsCache::default();
+        let mut request =
+            tokio::spawn(async move { client.ensure_model_available(requested, &config).await });
+        let mut calls = Vec::new();
+        loop {
+            let (socket, _) = tokio::select! {
+                result = &mut request => return Ok((result?, calls)),
+                accepted = listener.accept() => accepted?,
+            };
+            let mut stream = BufReader::new(socket);
+            let mut line = String::new();
+            stream.read_line(&mut line).await?;
+            let path = line
+                .trim()
+                .strip_suffix(" HTTP/1.1")
+                .context("bad request")?
+                .to_owned();
+            calls.push(path.clone());
+            anyhow::ensure!(calls.len() <= 3, "unexpected calls: {calls:?}");
+
+            let mut len = 0;
+            loop {
+                line.clear();
+                if stream.read_line(&mut line).await? == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = size.trim().parse::<usize>()?;
+                }
+            }
+
+            let body = if path == "POST /api/pull" {
+                let mut payload = vec![0; len];
+                stream.read_exact(&mut payload).await?;
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&payload)?["name"],
+                    requested
+                );
+                "{}".to_string()
+            } else {
+                assert_eq!(path, "GET /api/tags");
+                if calls.len() == 1 { initial } else { refreshed }.to_string()
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.get_mut().write_all(response.as_bytes()).await?;
+        }
+    }
+
+    // Protects: explicit pulls must fetch the requested model and verify the new inventory.
+    // Detects: accepting a sibling tag either before the pull or after a successful HTTP response.
+    // Needs: a loopback HTTP fixture for pull and tags, no Ollama service or model downloads.
+    // Breadcrumb: OllamaNativeClient::ensure_model_available, pull_model and refresh_local_models.
+    #[tokio::test]
+    async fn strict_selection_rechecks_the_exact_tag_after_pull() -> Result<()> {
+        let requested = "registry.example:5000/team/qwen:14b";
+        let sibling = r#"{"models":[{"name":"registry.example:5000/team/qwen:7b"}]}"#;
+        let exact = r#"{"models":[{"model":"registry.example:5000/team/qwen:14b"}]}"#;
+        for (before, after) in [(sibling, sibling), (r#"{"models":[]}"#, exact)] {
+            let (result, calls) = selection_with_pull(requested, before, after).await?;
+            assert_eq!(calls, ["GET /api/tags", "POST /api/pull", "GET /api/tags"]);
+            if after == exact {
+                assert_eq!(result?, requested);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        Ok(())
+    }
+
+    // Protects: automatic downloads need a valid inventory and an explicit tag.
+    // Detects: treating a registry port as a tag or malformed JSON data as a confirmed miss.
+    // Needs: the loopback fixture and the adjacent successful tagged pull control.
+    // Breadcrumb: OllamaNativeClient::ensure_model_available and fetch_local_models.
+    #[tokio::test]
+    async fn strict_selection_refuses_ambiguous_pulls() -> Result<()> {
+        let empty = r#"{"models":[]}"#;
+        for (requested, response) in [
+            ("qwen", empty),
+            ("registry.example:5000/team/qwen", empty),
+            ("qwen:", empty),
+            ("qwen:7b", "{}"),
+            ("qwen:7b", r#"{"models":[{"model":"qwen:3b"},{}]}"#),
+            ("qwen:7b", r#"{"models":[{}]}"#),
+            ("qwen:7b", r#"{"models":[{"name":" "}]}"#),
+        ] {
+            let (result, calls) = selection_with_pull(requested, response, empty).await?;
+            assert!(result.is_err(), "{requested} {response}");
+            assert_eq!(calls, ["GET /api/tags"], "{requested} {response}");
+        }
+        Ok(())
+    }
+
+    // Protects: only a confirmed inventory miss can trigger a strict model pull.
+    // Detects: masking inventory errors and trying /api/pull after discovery failed.
+    // Needs: a malformed metadata URL that fails locally before any request is sent.
+    // Breadcrumb: OllamaNativeClient::ensure_model_available and fetch_local_models.
+    #[tokio::test]
+    async fn strict_selection_preserves_inventory_errors() -> Result<()> {
+        let mut config = strict_config();
+        config.ollama_auto_pull_missing_models = true;
+        let mut client = OllamaNativeClient::from_config(&config)?;
+        client.base_url = "invalid-url".into();
+        let error = client
+            .ensure_model_available("qwen2.5-coder:14b", &config)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("/api/tags"), "{error}");
+        Ok(())
+    }
 
     #[test]
     fn parse_direct_json() {
