@@ -142,7 +142,17 @@ Commands:
 | `--extract-backend` | auto | Backend: `auto`, `tree-sitter`, `ast-grep` |
 | `--ast-grep-bin <BIN>` | none | Override ast-grep binary path |
 
+Directory exclusions prune matching folders below the selected project. A parent
+named `target` or `build` does not hide the project. With no binary override,
+Litho tries `ast-grep` before `sg`. A query with no matches leaves other matches intact.
+
 #### `litho generate [PATH]`
+
+Generation stops before provider setup if no readable source files were extracted.
+Both Codex providers use `codex-output.md` in the output directory. Before reporting
+success, Litho checks that each file matches its response and contains a `##`
+heading. The prompt asks for finished Markdown from the extracted context and
+optional QMD evidence. Review the result for factual accuracy and coverage.
 
 | Flag | Default | Description |
 |------|---------|-------------|

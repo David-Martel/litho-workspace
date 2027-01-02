@@ -81,11 +81,7 @@ impl DocGenerator for CodexExecGenerator {
             .await
             .context("saving Codex documentation")?;
 
-        Ok(vec![DocumentSection {
-            title: "Architecture Documentation".into(),
-            content,
-            filename: "architecture.md".into(),
-        }])
+        Ok(vec![documentation_section(content)])
     }
 }
 
@@ -171,11 +167,7 @@ impl DocGenerator for CodexLibGenerator {
         let content = std::fs::read_to_string(&output_file)
             .context("Failed to read documentation output from library call")?;
 
-        Ok(vec![DocumentSection {
-            title: "Architecture Documentation".into(),
-            content,
-            filename: "architecture.md".into(),
-        }])
+        Ok(vec![documentation_section(content)])
     }
 }
 
@@ -196,4 +188,23 @@ pub async fn generate(
         .generate(extracted, project_path, output_path)
         .await
         .with_context(|| format!("generating documentation in {}", output_path.display()))
+}
+
+fn documentation_section(content: String) -> DocumentSection {
+    DocumentSection {
+        title: "Architecture Documentation".into(),
+        content,
+        filename: "codex-output.md".into(),
+    }
+}
+
+// Protects: the Codex section metadata names the agreed output file.
+// Detects: returning the proposed architecture.md name instead of codex-output.md.
+// Needs: a synthetic Markdown response, without a provider or filesystem.
+// Breadcrumb: crates/litho-codex/src/exec.rs, documentation_section
+#[test]
+fn section_names_the_written_artifact() {
+    let section = documentation_section("# Overview".into());
+    assert_eq!(section.filename, "codex-output.md");
+    assert_eq!(section.content, "# Overview");
 }

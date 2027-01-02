@@ -1,5 +1,7 @@
 use ignore::WalkBuilder;
 use litho_core::types::Language;
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// A source file discovered during project walking.
@@ -13,8 +15,22 @@ pub struct DiscoveredFile {
     pub size: u64,
 }
 
+fn source_walker(root: &Path, excluded_dirs: &[String]) -> ignore::Walk {
+    let excluded: HashSet<OsString> = excluded_dirs.iter().map(OsString::from).collect();
+    WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .filter_entry(move |entry| {
+            entry.depth() == 0
+                || !entry.file_type().is_some_and(|kind| kind.is_dir())
+                || !excluded.contains(entry.file_name())
+        })
+        .build()
+}
+
 /// Walk `root` respecting `.gitignore` and the given exclusion lists.
 ///
+/// Directory exclusions apply only to directories below the selected root.
 /// Files whose size is 0 or exceeds `max_file_size` are omitted.
 pub fn discover_files(
     root: &Path,
@@ -24,19 +40,9 @@ pub fn discover_files(
 ) -> Vec<DiscoveredFile> {
     let mut files = Vec::new();
 
-    let walker = WalkBuilder::new(root).hidden(true).git_ignore(true).build();
-
-    for entry in walker.flatten() {
+    for entry in source_walker(root, excluded_dirs).flatten() {
         let path = entry.path();
         if !path.is_file() {
-            continue;
-        }
-
-        // Skip excluded directories.
-        if excluded_dirs.iter().any(|dir| {
-            path.components()
-                .any(|c| c.as_os_str().to_str().map(|s| s == dir).unwrap_or(false))
-        }) {
             continue;
         }
 
@@ -107,3 +113,6 @@ mod tests {
         assert_eq!(detect_language(Path::new("README.md")), Language::Unknown);
     }
 }
+
+#[cfg(test)]
+mod exclusions;

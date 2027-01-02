@@ -58,11 +58,12 @@ pub fn collect_ast_grep_hints_for_files(
         return Ok(HashMap::new());
     }
 
-    let binary = resolve_ast_grep_binary(config);
-    if !is_binary_available(&binary) {
-        bail!("ast-grep binary '{}' is unavailable", binary);
-    }
-
+    let env_bin = std::env::var("LITHO_AST_GREP_BIN").ok();
+    let binary = resolve_ast_grep_binary(
+        config.ast_grep_binary.as_deref(),
+        env_bin.as_deref(),
+        is_binary_available,
+    )?;
     collect_ast_grep_hints_with_runner(files, &binary, &run_ast_grep_query)
 }
 
@@ -129,18 +130,30 @@ fn collect_ast_grep_hints_with_runner(
     Ok(hints_by_file)
 }
 
-fn resolve_ast_grep_binary(config: &LithoConfig) -> String {
-    if let Some(ref bin) = config.ast_grep_binary
-        && !bin.trim().is_empty()
+fn resolve_ast_grep_binary(
+    configured: Option<&str>,
+    env_bin: Option<&str>,
+    available: impl Fn(&str) -> bool,
+) -> Result<String> {
+    if let Some(binary) = [configured, env_bin]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
     {
-        return bin.trim().to_string();
+        anyhow::ensure!(
+            available(binary),
+            "ast-grep binary '{binary}' is unavailable"
+        );
+        return Ok(binary.to_owned());
     }
-    if let Ok(env_bin) = std::env::var("LITHO_AST_GREP_BIN")
-        && !env_bin.trim().is_empty()
-    {
-        return env_bin.trim().to_string();
-    }
-    "sg".to_string()
+
+    // Recent sg aliases warn on stderr even for a normal no-match result.
+    ["ast-grep", "sg"]
+        .into_iter()
+        .find(|name| available(name))
+        .map(str::to_owned)
+        .context("neither ast-grep nor sg is available")
 }
 
 fn is_binary_available(binary: &str) -> bool {
@@ -173,7 +186,7 @@ fn run_ast_grep_query(
             binary, lang
         )
     })?;
-    if !output.status.success() {
+    if !query_succeeded(output.status.code(), &output.stdout, &output.stderr) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!(
             "ast-grep exited with status {}: {}",
@@ -182,6 +195,11 @@ fn run_ast_grep_query(
         );
     }
     String::from_utf8(output.stdout).context("ast-grep output was not valid UTF-8")
+}
+
+fn query_succeeded(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+    // ast-grep also exits 1 for unreadable files, but those emit diagnostics.
+    code == Some(0) || (code == Some(1) && stdout.is_empty() && stderr.is_empty())
 }
 
 fn normalize_dependency_target(raw: &str) -> String {
@@ -438,6 +456,9 @@ fn parse_stream_matches(output: &str) -> Result<Vec<AstGrepMatchEntry>> {
     }
     Ok(results)
 }
+
+#[cfg(test)]
+mod query_status;
 
 #[cfg(test)]
 mod tests {
