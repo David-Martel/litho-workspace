@@ -202,6 +202,9 @@ struct ServeArgs {
 struct ValidateArgs {
     /// Path to generated documentation directory.
     path: PathBuf,
+    /// Fail if there are no file references or any broken citations.
+    #[arg(long)]
+    strict: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -592,6 +595,74 @@ fn which_litho_book() -> Option<PathBuf> {
 // `validate` handler
 // ---------------------------------------------------------------------------
 
+fn looks_like_reference(value: &str) -> bool {
+    if value.contains("://") || value.contains(['*', '?', '<', '>', '|']) {
+        return false;
+    }
+    let (path, numbered) = match value.rsplit_once(':') {
+        Some((file, line)) if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) => {
+            (file, true)
+        }
+        _ => (value, false),
+    };
+    let Some(extension) = std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+    else {
+        return false;
+    };
+    !extension.is_empty()
+        && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        && (numbered
+            || path.contains(['/', '\\'])
+            || matches!(path, "Cargo.toml" | "Cargo.lock" | "README.md"))
+}
+
+// Resolve a project-relative file before opening it. Keep citation checks
+// bounded to the canonical project tree, including symlink targets.
+fn valid_citation(root: &std::path::Path, citation: &str) -> bool {
+    use std::io::BufRead as _;
+
+    let (name, line) = match citation.rsplit_once(':') {
+        Some((name, suffix))
+            if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            let Ok(n) = suffix.parse::<usize>() else {
+                return false;
+            };
+            let Some(index) = n.checked_sub(1) else {
+                return false;
+            };
+            (name, Some(index))
+        }
+        _ => (citation, None),
+    };
+    let normalized = name.replace('\\', "/");
+    let path = std::path::Path::new(&normalized);
+    if path.components().any(|component| {
+        !matches!(
+            component,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    }) {
+        return false;
+    }
+    let Ok(target) = root.join(path).canonicalize() else {
+        return false;
+    };
+    if !target.starts_with(root) || !target.is_file() {
+        return false;
+    }
+    let Some(index) = line else { return true };
+    let Ok(file) = std::fs::File::open(target) else {
+        return false;
+    };
+    std::io::BufReader::new(file)
+        .lines()
+        .nth(index)
+        .is_some_and(|line| line.is_ok())
+}
+
 async fn cmd_validate(args: ValidateArgs) -> anyhow::Result<()> {
     let docs_path = args
         .path
@@ -602,6 +673,7 @@ async fn cmd_validate(args: ValidateArgs) -> anyhow::Result<()> {
     println!();
 
     let mut issues: Vec<String> = Vec::new();
+    let mut references = 0;
     let mut files_checked = 0;
     let project_root = detect_project_root(&docs_path);
 
@@ -620,11 +692,9 @@ async fn cmd_validate(args: ValidateArgs) -> anyhow::Result<()> {
         for (line_num, line) in content.lines().enumerate() {
             // Find backtick-quoted paths (e.g., `src/main.rs`)
             for cap in find_backtick_paths(line) {
-                let ref_path = PathBuf::from(&cap);
-                // Only check paths that look like file references (contain / or \, have extension)
-                if (cap.contains('/') || cap.contains('\\')) && cap.contains('.') {
-                    let resolved = project_root.join(&ref_path);
-                    if !resolved.exists() {
+                if looks_like_reference(&cap) {
+                    references += 1;
+                    if !valid_citation(&project_root, &cap) {
                         issues.push(format!(
                             "{}:{}: broken reference `{}`",
                             relative.display(),
@@ -637,20 +707,24 @@ async fn cmd_validate(args: ValidateArgs) -> anyhow::Result<()> {
         }
     }
 
-    if issues.is_empty() {
-        println!("All {} file(s) validated. No issues found.", files_checked);
+    println!("Checked {references} file reference(s).");
+    if references == 0 {
+        println!("No file references found in {files_checked} Markdown file(s).");
+    } else if issues.is_empty() {
+        println!("All {files_checked} file(s) validated. No issues found.");
     } else {
         println!(
-            "Found {} issue(s) across {} file(s):",
-            issues.len(),
-            files_checked
+            "Found {} issue(s) across {files_checked} file(s):",
+            issues.len()
         );
-        println!();
         for issue in &issues {
-            println!("  {}", issue);
+            println!("  {issue}");
         }
     }
-
+    anyhow::ensure!(
+        !args.strict || (references > 0 && issues.is_empty()),
+        "strict validation needs file references and no broken citations"
+    );
     Ok(())
 }
 
