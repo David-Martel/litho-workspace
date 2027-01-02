@@ -3,7 +3,12 @@ name = "litho-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+codex-exec = ["dep:tokio", "dep:tempfile"]
+
 [dependencies]
+tokio = { version = "1.47", optional = true, features = ["fs", "io-util", "macros", "process", "rt", "time"] }
+tempfile = { workspace = true, optional = true }
 serde = { workspace = true }
 anyhow = { workspace = true }
 toml = { workspace = true }

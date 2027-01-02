@@ -8,7 +8,7 @@ default = ["codex-lib"]
 codex-lib = ["dep:codex-exec", "dep:codex-utils-cli", "dep:codex-protocol", "dep:codex-core"]
 
 [dependencies]
-litho-core = { workspace = true }
+litho-core = { workspace = true, features = ["codex-exec"] }
 litho-extract = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
