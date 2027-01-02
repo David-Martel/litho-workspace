@@ -338,13 +338,21 @@ Run `cargo test --locked -p litho-generator --lib integrations::change_detector:
 to exercise the [isolation check](crates/litho-generator/src/integrations/change_detector/tests/git_fixture.rs)
 and the two fixture commits.
 
-```bash
-# Install hooks
-lefthook install
+Check which hooks directory Git uses before installing Lefthook.
 
-# Skip hooks for a single commit
-LEFTHOOK=0 git commit -m "..."
+```bash
+git config --show-origin --get core.hooksPath
 ```
+
+If Git Guard manages the shared directory, it automatically runs Lefthook
+for both hooks through [lefthook.yml](lefthook.yml). From the repository root,
+run `git-guard doctor --require-installed --repo .` and confirm that it reports
+`COVERED` and lists Lefthook for both providers.
+
+Running `lefthook install` against a shared hooks directory can overwrite
+the hooks for every repository that uses it. If another tool manages that
+directory, follow its setup instructions. Only run `lefthook install` locally
+when `core.hooksPath` is unset and the repository's own hooks are unmanaged.
 
 ## Workspace Structure
 
