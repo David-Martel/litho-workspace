@@ -3,6 +3,25 @@
 Detailed build instructions for litho-workspace, covering toolchain setup,
 compilation cache, memory optimization, and all build scripts.
 
+## Check the HTTP client dependency graph
+
+[Book](crates/litho-book/Cargo.toml) and [Generator](crates/litho-generator/Cargo.toml)
+use workspace reqwest with rustls, ring and native certificate roots. Generator
+disables ollama-rs defaults because they enable reqwest's default TLS backend.
+
+For each package, inspect the normal dependencies in isolation. On Linux,
+each graph should contain reqwest with rustls-tls-native-roots and ring.
+Neither standalone graph should contain native-tls or openssl.
+
+```sh
+cargo tree --locked -p litho-book -e normal --format "{p} {f}"
+cargo tree --locked -p litho-generator -e normal --format "{p} {f}"
+```
+
+Other workspace members can enable additional reqwest features. In particular,
+[QMD storage](crates/litho-qmd-storage/Cargo.toml) uses a separate native TLS
+connector for PostgreSQL, so the full Linux build still needs OpenSSL.
+
 ## Prerequisites
 
 | Tool | Version | Purpose |
