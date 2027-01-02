@@ -84,7 +84,7 @@ fn codex_exec_finds_native_windows_package_without_a_shell() {
 }
 
 // Protects: UTF-8 prompt transport, final-message provenance and prompt write deadlines.
-// Detects: truncated stdin, stdout fallback, accepting output after failure, or blocked stdin.
+// Detects: truncated or blocked stdin, diagnostic leaks and accepting output after failure.
 // Needs: the test executable can launch itself and write temporary files.
 // Breadcrumb: crates/litho-core/src/codex_exec.rs, exchange
 #[tokio::test]
@@ -105,6 +105,7 @@ async fn codex_exec_transport_checks_stdin_exit_and_output() {
             "empty" => std::fs::write(path, "  ").unwrap(),
             "fail" => {
                 std::fs::write(path, "partial answer").unwrap();
+                eprintln!("private transcript sentinel");
                 panic!("fixture exited with an error");
             }
             _ => panic!("unknown fixture mode"),
@@ -115,7 +116,7 @@ async fn codex_exec_transport_checks_stdin_exit_and_output() {
     let prompt = "日本語\n\n🚀".repeat(64 * 1024);
     for (action, expected) in [
         ("echo", None),
-        ("fail", Some("fixture exited with an error")),
+        ("fail", Some("codex exec failed")),
         ("missing", Some("reading Codex final message")),
         ("empty", Some("empty Codex final message")),
         ("stall", Some("timed out")),
@@ -138,6 +139,7 @@ async fn codex_exec_transport_checks_stdin_exit_and_output() {
         let result = exchange(child, &prompt, &path, limit).await;
         if let Some(message) = expected {
             let error = result.unwrap_err().to_string();
+            assert!(!error.contains("private transcript sentinel"));
             assert!(error.contains(message), "{action}: {error}");
         } else {
             assert_eq!(result.unwrap(), prompt);

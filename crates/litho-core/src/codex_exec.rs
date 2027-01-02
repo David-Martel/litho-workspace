@@ -138,22 +138,16 @@ async fn exchange(
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            // Codex diagnostics can include the prompt and source excerpts.
+            .stderr(Stdio::null())
             .spawn()
             .context("failed to start codex exec")?;
         let mut stdin = child.stdin.take().context("missing Codex stdin pipe")?;
-        // Drain diagnostics while sending even very large prompts. Dropping stdin sends EOF.
-        let (written, result) = tokio::join!(
-            async move { stdin.write_all(prompt.as_bytes()).await },
-            child.wait_with_output()
-        );
-        let output = result.context("waiting for codex exec")?;
-        ensure!(
-            output.status.success(),
-            "codex exec failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        // Send EOF before waiting. Prefer the exit status if the child closed the pipe.
+        let written = stdin.write_all(prompt.as_bytes()).await;
+        drop(stdin);
+        let status = child.wait().await.context("waiting for codex exec")?;
+        ensure!(status.success(), "codex exec failed ({status})");
         written.context("writing Codex prompt")?;
         let content = tokio::fs::read_to_string(path)
             .await
