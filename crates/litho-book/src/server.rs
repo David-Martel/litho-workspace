@@ -827,20 +827,53 @@ mod tests {
         assert_eq!(response.status(), 200);
     }
 
-    #[tokio::test]
-    async fn test_search_endpoint_qmd_backend_success() {
-        let script_dir = tempfile::tempdir().unwrap();
-        let script_path = script_dir.path().join("qmd-mock.cmd");
+    fn mock_qmd_backend(dir: &std::path::Path, exit_code: u8) -> std::io::Result<SearchBackend> {
+        // Both outcomes print valid JSON so only a successful exit can authorize its use.
         let payload = r#"{"results":[{"file":"docs/alpha.md","title":"Alpha","score":0.87,"snippet":"hello from qmd"}]}"#;
-        std::fs::write(&script_path, format!("@echo off\r\necho {}\r\n", payload)).unwrap();
+        #[cfg(windows)]
+        let script_path = {
+            let path = dir.join("qmd-mock.cmd");
+            let script = format!(
+                "@echo off\r\n>invoked echo %~1 %~2\r\necho {payload}\r\nexit /b {exit_code}\r\n"
+            );
+            std::fs::write(&path, script)?;
+            path
+        };
+        #[cfg(unix)]
+        let script_path = {
+            use std::os::unix::fs::PermissionsExt;
 
-        let backend = SearchBackend::Qmd(QmdSearchConfig {
+            let path = dir.join("qmd-mock.sh");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >invoked\nprintf '%s\\n' '{payload}'\nexit {exit_code}\n"
+            );
+            std::fs::write(&path, script)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+            path
+        };
+        Ok(SearchBackend::Qmd(QmdSearchConfig {
             bin: script_path.display().to_string(),
             mode: "query".to_string(),
             index: None,
             limit: 10,
-            cwd: None,
-        });
+            cwd: Some(dir.display().to_string()),
+        }))
+    }
+
+    fn assert_qmd_invoked(dir: &std::path::Path) -> std::io::Result<()> {
+        let invocation = std::fs::read_to_string(dir.join("invoked"))?;
+        assert_eq!(invocation.trim(), "query hello");
+        Ok(())
+    }
+
+    // Protects: the search endpoint returns a successful QMD result instead of a local match.
+    // Detects: failing to launch the mock or discarding the backend response.
+    // Needs: a temporary executable directory and the platform command shell.
+    // Breadcrumb: crates/litho-book/src/server.rs, qmd_search
+    #[tokio::test]
+    async fn test_search_endpoint_qmd_backend_success() -> std::io::Result<()> {
+        let script_dir = tempfile::tempdir().unwrap();
+        let backend = mock_qmd_backend(script_dir.path(), 0)?;
         let (app, _dir) = make_test_app_with_backend(backend);
         let response = app
             .oneshot(
@@ -852,6 +885,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_qmd_invoked(script_dir.path())?;
 
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -860,21 +894,17 @@ mod tests {
             parsed["results"][0]["file_path"].as_str(),
             Some("docs/alpha.md")
         );
+        Ok(())
     }
 
+    // Protects: a nonzero QMD exit triggers local search even with valid JSON on stdout.
+    // Detects: accepting output from a failed process or falling back without executing it.
+    // Needs: a temporary executable directory and the platform command shell.
+    // Breadcrumb: crates/litho-book/src/server.rs, qmd_search
     #[tokio::test]
-    async fn test_search_endpoint_qmd_backend_fallback() {
+    async fn test_search_endpoint_qmd_backend_fallback() -> std::io::Result<()> {
         let script_dir = tempfile::tempdir().unwrap();
-        let script_path = script_dir.path().join("qmd-fail.cmd");
-        std::fs::write(&script_path, "@echo off\r\nexit /b 2\r\n").unwrap();
-
-        let backend = SearchBackend::Qmd(QmdSearchConfig {
-            bin: script_path.display().to_string(),
-            mode: "query".to_string(),
-            index: None,
-            limit: 10,
-            cwd: None,
-        });
+        let backend = mock_qmd_backend(script_dir.path(), 2)?;
         let (app, _dir) = make_test_app_with_backend(backend);
         let response = app
             .oneshot(
@@ -886,10 +916,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 200);
+        assert_qmd_invoked(script_dir.path())?;
 
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(parsed["total"].as_u64().unwrap_or(0) >= 1);
+        assert_eq!(parsed["total"].as_u64(), Some(1));
         assert_eq!(parsed["results"][0]["file_path"].as_str(), Some("test.md"));
+        Ok(())
     }
 }
