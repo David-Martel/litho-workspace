@@ -204,6 +204,14 @@ Commands:
 
 Benchmarks model/parameter combinations to find the optimal generation profile.
 
+A measured run must write a nonempty Markdown or HTML document to its own
+output directory. An incremental run that writes nothing counts as a failure,
+even if the generator exits successfully. The benchmark stops if it cannot
+clear a previous run directory. Failed runs lower the success rate and stay
+out of the quality, latency and throughput averages and p95 latency.
+See [sample scoring](crates/litho-generator/src/benchmark.rs) and its
+[regression tests](crates/litho-generator/src/benchmark/samples.rs).
+
 Key flags:
 - `--models <LIST>` — comma-separated model names to evaluate
 - `--output-dir <DIR>` — benchmark artifacts directory (default: `.litho/benchmark`)

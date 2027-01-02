@@ -356,11 +356,7 @@ async fn run_candidate(
             .join("runs")
             .join(&candidate.id)
             .join(run_slot.as_str());
-        if run_root.exists() {
-            let _ = fs::remove_dir_all(&run_root);
-        }
-        fs::create_dir_all(&run_root)
-            .with_context(|| format!("failed to create run dir: {}", run_root.display()))?;
+        prepare_run_directory(&run_root)?;
 
         let mut run_config = base_config.clone();
         run_config.output_path = run_root.join("docs");
@@ -397,23 +393,7 @@ async fn run_candidate(
         };
 
         let sample = match result {
-            Ok(Ok(())) => {
-                let validation_path = run_config.output_path.join("validation-report.json");
-                let report = read_validation_report(&validation_path).ok();
-                let (doc_file_count, doc_bytes) = collect_doc_stats(&run_config.output_path);
-                RunSample {
-                    run_index: run_idx + 1,
-                    mode: mode.clone(),
-                    duration_seconds: elapsed,
-                    quality_score: report.as_ref().map(|r| r.quality_score),
-                    error_count: report.as_ref().map(ValidationReport::errors),
-                    warning_count: report.as_ref().map(ValidationReport::warnings),
-                    doc_file_count: Some(doc_file_count),
-                    doc_bytes: Some(doc_bytes),
-                    succeeded: true,
-                    error_message: None,
-                }
-            }
+            Ok(Ok(())) => completed_sample(&run_config.output_path, run_idx + 1, mode, elapsed),
             Ok(Err(err)) => RunSample {
                 run_index: run_idx + 1,
                 mode: mode.clone(),
@@ -454,6 +434,61 @@ async fn run_candidate(
         }
     }
 
+    Ok(summarize_samples(
+        candidate,
+        model_size_bytes,
+        min_quality,
+        samples,
+    ))
+}
+
+fn prepare_run_directory(run_root: &Path) -> Result<()> {
+    if run_root
+        .try_exists()
+        .with_context(|| format!("failed to inspect benchmark run: {}", run_root.display()))?
+    {
+        fs::remove_dir_all(run_root)
+            .with_context(|| format!("failed to clear benchmark run: {}", run_root.display()))?;
+    }
+    fs::create_dir_all(run_root)
+        .with_context(|| format!("failed to create run dir: {}", run_root.display()))
+}
+
+fn completed_sample(
+    output: &Path,
+    run_index: usize,
+    mode: String,
+    duration_seconds: f64,
+) -> RunSample {
+    let (doc_file_count, doc_bytes) = collect_doc_stats(output);
+    // An incremental no-op can return Ok without writing into this run's empty slot.
+    let succeeded = doc_bytes > 0;
+    let report = if succeeded {
+        read_validation_report(&output.join("validation-report.json")).ok()
+    } else {
+        None
+    };
+    RunSample {
+        run_index,
+        mode,
+        duration_seconds,
+        quality_score: report.as_ref().map(|r| r.quality_score),
+        error_count: report.as_ref().map(ValidationReport::errors),
+        warning_count: report.as_ref().map(ValidationReport::warnings),
+        doc_file_count: Some(doc_file_count),
+        doc_bytes: Some(doc_bytes),
+        succeeded,
+        error_message: (!succeeded)
+            .then(|| "generator wrote no nonempty Markdown or HTML documents".to_owned()),
+    }
+}
+
+fn summarize_samples(
+    candidate: &CandidateProfile,
+    model_size_bytes: Option<u64>,
+    min_quality: f64,
+    samples: Vec<RunSample>,
+) -> CandidateResult {
     let success_samples: Vec<&RunSample> = samples.iter().filter(|s| s.succeeded).collect();
     let success_rate = if samples.is_empty() {
         0.0
@@ -462,15 +497,15 @@ async fn run_candidate(
     };
 
     let avg_duration_seconds = mean(success_samples.iter().map(|s| s.duration_seconds));
-    let p95_duration_seconds = percentile(samples.iter().map(|s| s.duration_seconds), 0.95);
+    let p95_duration_seconds = percentile(success_samples.iter().map(|s| s.duration_seconds), 0.95);
     let avg_cold_duration_seconds = mean(
-        samples
+        success_samples
             .iter()
             .filter(|s| s.mode == "cold")
             .map(|s| s.duration_seconds),
     );
     let avg_incremental_duration_seconds = mean(
-        samples
+        success_samples
             .iter()
             .filter(|s| s.mode == "incremental")
             .map(|s| s.duration_seconds),
@@ -494,7 +529,7 @@ async fn run_candidate(
         0.0
     };
 
-    Ok(CandidateResult {
+    CandidateResult {
         candidate: candidate.clone(),
         model_size_bytes,
         model_size_gib: model_size_bytes.map(bytes_to_gib),
@@ -514,7 +549,7 @@ async fn run_candidate(
         throughput_norm: 0.0,
         memory_norm: 0.0,
         composite_score: 0.0,
-    })
+    }
 }
 
 fn apply_scoring(results: &mut [CandidateResult], weights: &OptimizationWeights, min_quality: f64) {
@@ -1441,3 +1476,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod samples;
