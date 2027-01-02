@@ -182,21 +182,18 @@ impl PostgresQmdStore {
             }
         }
 
+        let tls = postgres_transport(&mut config, runtime.allow_tls, runtime.allow_insecure_tls)?;
         if runtime.bootstrap {
-            bootstrap_database_if_needed(
-                &config,
-                &runtime.admin_db,
-                runtime.allow_tls,
-                runtime.allow_insecure_tls,
-            )?;
+            bootstrap_database_if_needed(&config, &runtime.admin_db, tls.as_ref())?;
         }
 
-        let mut no_tls_config = config.clone();
-        no_tls_config.ssl_mode(SslMode::Disable);
-
-        let pool = match no_tls_config.connect(NoTls) {
-            Ok(_) => {
-                let manager = PostgresConnectionManager::new(no_tls_config, NoTls);
+        postgres_connect(&config, tls.as_ref()).map_err(|err| {
+            let hint = missing_password_hint(&database_url);
+            QmdError::Internal(format!("postgres connectivity check failed: {err}{hint}"))
+        })?;
+        let pool = match tls {
+            None => {
+                let manager = PostgresConnectionManager::new(config, NoTls);
                 let pool = Pool::builder()
                     .max_size(runtime.pool_max.max(4))
                     .min_idle(Some(runtime.pool_min_idle.min(runtime.pool_max.max(4))))
@@ -212,31 +209,8 @@ impl PostgresQmdStore {
                 }
                 PgPool::NoTls(pool)
             }
-            Err(no_tls_err) => {
-                if !runtime.allow_tls {
-                    return Err(QmdError::Internal(format!(
-                        "postgres connectivity check failed (NoTLS) for QMD_DATABASE_URL: {no_tls_err}"
-                    )));
-                }
-
-                let mut tls_builder = TlsConnector::builder();
-                if runtime.allow_insecure_tls {
-                    tls_builder.danger_accept_invalid_certs(true);
-                }
-                let tls_connector = tls_builder.build().map_err(|e| {
-                    QmdError::Internal(format!("failed to build TLS connector: {e}"))
-                })?;
-
-                let tls_probe = config.connect(MakeTlsConnector::new(tls_connector.clone()));
-                if let Err(tls_err) = tls_probe {
-                    let hint = missing_password_hint(&database_url);
-                    return Err(QmdError::Internal(format!(
-                        "postgres NoTLS connectivity failed: {no_tls_err}; TLS fallback failed: {tls_err}{hint}"
-                    )));
-                }
-
-                let manager =
-                    PostgresConnectionManager::new(config, MakeTlsConnector::new(tls_connector));
+            Some(connector) => {
+                let manager = PostgresConnectionManager::new(config, connector);
                 let pool = Pool::builder()
                     .max_size(runtime.pool_max.max(4))
                     .min_idle(Some(runtime.pool_min_idle.min(runtime.pool_max.max(4))))
@@ -2238,10 +2212,18 @@ fn parse_postgres_config(database_url: &str) -> QmdResult<r2d2_postgres::postgre
             cfg.dbname(dbname);
         }
 
+        let mut sslmode_seen = false;
         for (key, value) in parsed.query_pairs() {
-            if key.eq_ignore_ascii_case("sslmode")
-                && let Some(mode) = parse_ssl_mode(value.as_ref())
-            {
+            if key.eq_ignore_ascii_case("sslmode") {
+                if sslmode_seen {
+                    return Err(QmdError::Internal("duplicate postgres sslmode".into()));
+                }
+                sslmode_seen = true;
+                let mode = parse_ssl_mode(value.as_ref()).ok_or_else(|| {
+                    QmdError::Internal(
+                        "unsupported postgres sslmode (expected disable, prefer or require)".into(),
+                    )
+                })?;
                 cfg.ssl_mode(mode);
             }
         }
@@ -2548,20 +2530,60 @@ fn parse_bool_opt(input: Option<&str>) -> Option<bool> {
     }
 }
 
+// Resolve once, before opening any socket. The driver implements Prefer by
+// sending SSLRequest first and permits plaintext only if the server declines.
+fn postgres_transport(
+    config: &mut r2d2_postgres::postgres::Config,
+    allow_tls: bool,
+    allow_insecure_tls: bool,
+) -> QmdResult<Option<MakeTlsConnector>> {
+    let mode = config.get_ssl_mode();
+    if mode == SslMode::Require && (!allow_tls || allow_insecure_tls) {
+        return Err(QmdError::Internal(
+            "postgres sslmode=require needs TLS enabled and certificate verification enabled"
+                .into(),
+        ));
+    }
+    if !allow_tls || mode == SslMode::Disable {
+        if allow_insecure_tls {
+            return Err(QmdError::Internal(
+                "postgres insecure TLS conflicts with disabled TLS".into(),
+            ));
+        }
+        config.ssl_mode(SslMode::Disable);
+        return Ok(None);
+    }
+    let mut builder = TlsConnector::builder();
+    if allow_insecure_tls {
+        builder.danger_accept_invalid_certs(true);
+    }
+    let connector = builder
+        .build()
+        .map_err(|e| QmdError::Internal(format!("failed to build TLS connector: {e}")))?;
+    Ok(Some(MakeTlsConnector::new(connector)))
+}
+
+fn postgres_connect(
+    config: &r2d2_postgres::postgres::Config,
+    tls: Option<&MakeTlsConnector>,
+) -> Result<Client, r2d2_postgres::postgres::Error> {
+    match tls {
+        Some(connector) => config.connect(connector.clone()),
+        None => config.connect(NoTls),
+    }
+}
+
 fn bootstrap_database_if_needed(
     config: &r2d2_postgres::postgres::Config,
     admin_db: &str,
-    allow_tls: bool,
-    allow_insecure_tls: bool,
+    tls: Option<&MakeTlsConnector>,
 ) -> QmdResult<()> {
     let target_db = config.get_dbname().unwrap_or("postgres").to_string();
     if target_db.eq_ignore_ascii_case(admin_db) {
         return Ok(());
     }
 
-    let mut probe = config.clone();
-    probe.ssl_mode(SslMode::Disable);
-    match probe.connect(NoTls) {
+    match postgres_connect(config, tls) {
         Ok(_) => return Ok(()),
         Err(err) if !is_missing_database_error(&err) => return Ok(()),
         Err(_) => {}
@@ -2569,31 +2591,9 @@ fn bootstrap_database_if_needed(
 
     let mut admin_cfg = config.clone();
     admin_cfg.dbname(admin_db);
-    admin_cfg.ssl_mode(SslMode::Disable);
-    let mut admin = match admin_cfg.connect(NoTls) {
-        Ok(client) => client,
-        Err(no_tls_err) => {
-            if !allow_tls {
-                return Err(QmdError::Internal(format!(
-                    "postgres bootstrap failed: cannot connect to admin db '{admin_db}' without TLS: {no_tls_err}"
-                )));
-            }
-            let mut tls_builder = TlsConnector::builder();
-            if allow_insecure_tls {
-                tls_builder.danger_accept_invalid_certs(true);
-            }
-            let tls_connector = tls_builder
-                .build()
-                .map_err(|e| QmdError::Internal(format!("failed to build TLS connector: {e}")))?;
-            admin_cfg
-                .connect(MakeTlsConnector::new(tls_connector))
-                .map_err(|e| {
-                    QmdError::Internal(format!(
-                        "postgres bootstrap failed: admin db TLS connection error: {e}"
-                    ))
-                })?
-        }
-    };
+    let mut admin = postgres_connect(&admin_cfg, tls).map_err(|e| {
+        QmdError::Internal(format!("postgres bootstrap admin connection failed: {e}"))
+    })?;
 
     let exists: bool = admin
         .query_one(
@@ -2720,3 +2720,6 @@ mod snippet_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod pg_policy;
