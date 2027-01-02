@@ -181,7 +181,7 @@ Commands:
 | `-c, --config` | auto-discover | Path to `litho.toml` |
 | `-n, --name` | auto-inferred | Project name |
 | `-v, --verbose` | false | Enable verbose logging |
-| `--incremental` | false | Only regenerate changed files |
+| `--incremental` | false | Regenerate affected docs since the manifest commit. Rebuild all docs if the commit is missing, blank or reported by Git as an unknown revision, or more than 30% of tracked files changed. |
 | `--no-cache` | false | Disable cache |
 | `--force-regenerate` | false | Clear cache and regenerate |
 | `--format` | `md` | Output format: `md` or `html` |
